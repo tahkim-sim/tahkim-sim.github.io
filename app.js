@@ -65,29 +65,63 @@ const normEmail = v => String(v || '').toLowerCase().replace(/[^a-z0-9@._+\-]/g,
 const isStaff = () => ME && (ME.role === 'instructor' || ME.role === 'supervisor');
 
 // ---------------------------------------------------------------- الدخول
-function renderLogin(msg = '') {
+function renderLogin(msg) {
   $nav.innerHTML = '';
-  $app.innerHTML = `
-  <div class="login card">
-    <h1>الدخول</h1>
-    <p class="muted">أدخل بريدك الإلكتروني المسجّل، وسيصلك رابط الدخول. لا حاجة إلى كلمة مرور.</p>
-    <label>البريد الإلكتروني</label>
-    <input id="email" type="email" dir="ltr" autocomplete="email" placeholder="name@example.com">
-    <div class="row" style="margin-top:14px"><button class="btn" id="send">أرسل رابط الدخول</button></div>
-    <p class="small muted" id="msg">${esc(msg)}</p>
-  </div>`;
-  const go = async () => {
+  $app.innerHTML =
+    '<div class="login card">' +
+    '<h1>الدخول</h1>' +
+    '<label>البريد الإلكتروني</label>' +
+    '<input id="email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
+    '<label>كلمة المرور</label>' +
+    '<input id="pw" type="password" dir="ltr" autocomplete="current-password">' +
+    '<div class="row" style="margin-top:14px"><button class="btn" id="login">دخول</button></div>' +
+    '<p class="small" style="margin-top:14px"><a href="javascript:void 0" id="forgot">أول دخول لك، أو نسيت كلمة المرور؟ أرسل لي رابط الدخول</a></p>' +
+    '<p class="small muted" id="msg"></p>' +
+    '</div>';
+  const $msg = document.getElementById('msg');
+  $msg.textContent = msg || '';
+  const login = async () => {
     const email = normEmail(document.getElementById('email').value);
-    if (!email) return;
-    const b = document.getElementById('send'); b.disabled = true;
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } });
+    const password = document.getElementById('pw').value;
+    if (!email || !password) { $msg.textContent = 'اكتب البريد وكلمة المرور.'; return; }
+    const b = document.getElementById('login'); b.disabled = true;
+    const { error } = await sb.auth.signInWithPassword({ email, password });
     b.disabled = false;
-    document.getElementById('msg').textContent = error
-      ? 'تعذّر الإرسال: ' + error.message
-      : 'أُرسل رابط الدخول إلى بريدك. افتحه من الجهاز نفسه، وإن لم تجده فانظر في البريد غير المرغوب فيه.';
+    if (error) $msg.textContent = 'البريد أو كلمة المرور غير صحيحة. إن كان هذا أول دخول لك فافتح رابط الدعوة الذي وصلك، أو اضغط «أرسل لي رابط الدخول».';
   };
-  document.getElementById('send').onclick = go;
-  document.getElementById('email').onkeydown = e => { if (e.key === 'Enter') go(); };
+  document.getElementById('login').onclick = login;
+  document.getElementById('pw').onkeydown = e => { if (e.key === 'Enter') login(); };
+  document.getElementById('forgot').onclick = async () => {
+    const email = normEmail(document.getElementById('email').value);
+    if (!email) { $msg.textContent = 'اكتب بريدك أولاً، ثم اضغط الرابط.'; return; }
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname + '?setpw=1', shouldCreateUser: false } });
+    $msg.textContent = error
+      ? (/rate limit/i.test(error.message) ? 'بلغ النظام حد الرسائل المسموح به الآن، فحاول بعد قليل.' : 'تعذّر الإرسال: ' + error.message)
+      : 'أُرسل رابط الدخول إلى بريدك. افتحه، ثم اختر كلمة مرور جديدة.';
+  };
+}
+
+function renderSetPassword() {
+  $nav.innerHTML = '';
+  $app.innerHTML =
+    '<div class="login card">' +
+    '<h1>اختر كلمة المرور</h1>' +
+    '<p class="muted">ستدخل بها بعد اليوم مع بريدك من صفحة الدخول، دون حاجة إلى رابط.</p>' +
+    '<label>كلمة المرور (8 أحرف على الأقل)</label><input id="pw1" type="password" dir="ltr" autocomplete="new-password">' +
+    '<label>أعد كتابتها</label><input id="pw2" type="password" dir="ltr" autocomplete="new-password">' +
+    '<div class="row" style="margin-top:14px"><button class="btn" id="setpw">حفظ والدخول</button></div>' +
+    '<p class="small muted" id="msg"></p></div>';
+  const $msg = document.getElementById('msg');
+  document.getElementById('setpw').onclick = async () => {
+    const p1 = document.getElementById('pw1').value, p2 = document.getElementById('pw2').value;
+    if (p1.length < 8) { $msg.textContent = 'كلمة المرور قصيرة، اجعلها 8 أحرف على الأقل.'; return; }
+    if (p1 !== p2) { $msg.textContent = 'الكلمتان غير متطابقتين.'; return; }
+    const { error } = await sb.auth.updateUser({ password: p1, data: { password_set: true } });
+    if (error) { $msg.textContent = 'تعذّر الحفظ: ' + error.message; return; }
+    history.replaceState(null, '', location.pathname);
+    toast('حُفظت كلمة المرور.');
+    route();
+  };
 }
 
 async function loadMe() {
@@ -691,6 +725,8 @@ async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return renderLogin();
   try { await loadMe(); } catch (e) { fail(e); return renderLogin('تعذّر تحميل حسابك.'); }
+  const { data: { user: u } } = await sb.auth.getUser();
+  if (!(u.user_metadata && u.user_metadata.password_set) || new URLSearchParams(location.search).has('setpw')) return renderSetPassword();
   if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
   route();
 }
