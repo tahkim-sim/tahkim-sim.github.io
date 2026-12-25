@@ -74,9 +74,10 @@ function renderLogin(msg) {
     '<input id="email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
     '<label>كلمة المرور</label>' +
     '<input id="pw" type="password" dir="ltr" autocomplete="current-password">' +
-    '<div class="row" style="margin-top:14px"><button class="btn" id="login">دخول</button></div>' +
-    '<p class="small" style="margin-top:14px"><a href="javascript:void 0" id="forgot">أول دخول لك، أو نسيت كلمة المرور؟ أرسل لي رابط الدخول</a></p>' +
+    '<div class="row" style="margin-top:14px"><button class="btn" id="login">دخول</button><button class="btn ghost" id="go-reg">تسجيل جديد</button></div>' +
+    '<p class="small" style="margin-top:14px"><a href="javascript:void 0" id="forgot">نسيت كلمة المرور؟</a></p>' +
     '<p class="small muted" id="msg"></p>' +
+    '<p class="small" style="margin-top:18px;border-top:1px solid var(--line);padding-top:10px"><a href="javascript:void 0" id="staff-link" class="muted">للمدرّسين: أرسل لي رابط الدخول</a></p>' +
     '</div>';
   const $msg = document.getElementById('msg');
   $msg.textContent = msg || '';
@@ -87,17 +88,69 @@ function renderLogin(msg) {
     const b = document.getElementById('login'); b.disabled = true;
     const { error } = await sb.auth.signInWithPassword({ email, password });
     b.disabled = false;
-    if (error) $msg.textContent = 'البريد أو كلمة المرور غير صحيحة. إن كان هذا أول دخول لك فافتح رابط الدعوة الذي وصلك، أو اضغط «أرسل لي رابط الدخول».';
+    if (error) $msg.textContent = 'البريد أو كلمة المرور غير صحيحة. وإن لم يكن لك حساب فاضغط «تسجيل جديد».';
   };
   document.getElementById('login').onclick = login;
   document.getElementById('pw').onkeydown = e => { if (e.key === 'Enter') login(); };
+  document.getElementById('go-reg').onclick = renderRegister;
   document.getElementById('forgot').onclick = async () => {
+    const email = normEmail(document.getElementById('email').value);
+    if (!email) { $msg.textContent = 'اكتب بريدك في الخانة أعلاه، ثم اضغط «نسيت كلمة المرور؟».'; return; }
+    await sb.rpc('request_password_reset', { p_email: email });
+    $msg.textContent = 'وصل طلبك إلى مدرّس المقرر. وبعد موافقته يصلك على بريدك رابط تختار به كلمة مرور جديدة.';
+  };
+  document.getElementById('staff-link').onclick = async () => {
     const email = normEmail(document.getElementById('email').value);
     if (!email) { $msg.textContent = 'اكتب بريدك أولاً، ثم اضغط الرابط.'; return; }
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname + '?setpw=1', shouldCreateUser: false } });
     $msg.textContent = error
       ? (/rate limit/i.test(error.message) ? 'بلغ النظام حد الرسائل المسموح به الآن، فحاول بعد قليل.' : 'تعذّر الإرسال: ' + error.message)
-      : 'أُرسل رابط الدخول إلى بريدك. افتحه، ثم اختر كلمة مرور جديدة.';
+      : 'أُرسل رابط الدخول إلى بريدك. افتحه، ثم اختر كلمة مرورك.';
+  };
+}
+
+function renderRegister() {
+  $nav.innerHTML = '';
+  $app.innerHTML =
+    '<div class="login card" style="max-width:480px">' +
+    '<h1>تسجيل طالب جديد</h1>' +
+    '<p class="muted small">التسجيل مرة واحدة فقط، ويدخل الطالب الفصل بعد موافقة المدرّس.</p>' +
+    '<label>الاسم الرباعي</label><input id="r-name" autocomplete="name">' +
+    '<label>الرقم الجامعي</label><input id="r-uid" dir="ltr" inputmode="numeric">' +
+    '<label>البريد الإلكتروني</label><input id="r-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
+    '<label>كلمة المرور (8 أحرف على الأقل)</label><input id="r-pw1" type="password" dir="ltr" autocomplete="new-password">' +
+    '<label>أعد كتابة كلمة المرور</label><input id="r-pw2" type="password" dir="ltr" autocomplete="new-password">' +
+    '<label>رمز الفصل (يعطيك إياه المدرّس)</label><input id="r-code" dir="ltr" style="text-transform:uppercase;letter-spacing:3px" maxlength="10">' +
+    '<div class="row" style="margin-top:14px"><button class="btn" id="r-go">تسجيل</button><button class="btn ghost" id="r-back">لديّ حساب</button></div>' +
+    '<p class="small muted" id="msg"></p></div>';
+  const $msg = document.getElementById('msg');
+  const val = id => document.getElementById(id).value.trim();
+  document.getElementById('r-back').onclick = () => renderLogin();
+  document.getElementById('r-go').onclick = async () => {
+    const name = val('r-name'), uid = val('r-uid'), email = normEmail(val('r-email')), p1 = document.getElementById('r-pw1').value, p2 = document.getElementById('r-pw2').value;
+    const code = val('r-code').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (name.split(/\s+/).length < 4) { $msg.textContent = 'اكتب الاسم الرباعي كاملاً.'; return; }
+    if (!uid) { $msg.textContent = 'اكتب الرقم الجامعي.'; return; }
+    if (!email.includes('@')) { $msg.textContent = 'اكتب بريداً إلكترونياً صحيحاً.'; return; }
+    if (p1.length < 8) { $msg.textContent = 'كلمة المرور قصيرة، اجعلها 8 أحرف على الأقل.'; return; }
+    if (p1 !== p2) { $msg.textContent = 'كلمتا المرور غير متطابقتين.'; return; }
+    const b = document.getElementById('r-go'); b.disabled = true;
+    try {
+      const { data: title } = await sb.rpc('check_join_code', { p_code: code });
+      if (!title) { $msg.textContent = 'رمز الفصل غير صحيح، أو أن التسجيل فيه مغلق. تأكد منه من المدرّس.'; b.disabled = false; return; }
+      const { data, error } = await sb.auth.signUp({ email, password: p1, options: { data: { full_name: name, password_set: true } } });
+      if (error) {
+        $msg.textContent = /registered|exists/i.test(error.message)
+          ? 'هذا البريد مسجّل من قبل. ادخل من صفحة الدخول، ثم أضف رمز الفصل من صفحتك.'
+          : 'تعذّر التسجيل: ' + error.message;
+        b.disabled = false; return;
+      }
+      if (!data.session) { $msg.textContent = 'تعذّر إكمال التسجيل الآن، فراجع المدرّس.'; b.disabled = false; return; }
+      const { error: e2 } = await sb.rpc('request_join', { p_code: code, p_full_name: name, p_university_id: uid });
+      if (e2) { $msg.textContent = 'أُنشئ حسابك، لكن تعذّر إرسال طلب الانضمام: ' + e2.message; b.disabled = false; return; }
+      toast('أُرسل طلب انضمامك إلى «' + title + '».');
+      ME = null; boot();
+    } catch (e) { b.disabled = false; fail(e); }
   };
 }
 
@@ -121,6 +174,22 @@ function renderSetPassword() {
     history.replaceState(null, '', location.pathname);
     toast('حُفظت كلمة المرور.');
     route();
+  };
+}
+
+async function renderJoinBox() {
+  const reqs = await q(sb.from('join_requests').select('status,created_at').eq('student_id', ME.id).neq('status', 'approved').order('created_at', { ascending: false }));
+  let html = '';
+  reqs.forEach(r => {
+    html += r.status === 'pending'
+      ? '<div class="card"><span class="badge b-submitted">بانتظار الموافقة</span> طلب انضمامك إلى الفصل وصل إلى المدرّس في ' + dual(r.created_at) + '، وتظهر قضاياك هنا بعد موافقته.</div>'
+      : '<div class="card"><span class="badge b-returned">لم يُقبل</span> لم يوافق المدرّس على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
+  });
+  html += '<details class="card"><summary>الانضمام إلى فصل آخر برمز الفصل</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الفصل"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
+  $app.insertAdjacentHTML('beforeend', html);
+  document.getElementById('j-go').onclick = async () => {
+    const code = document.getElementById('j-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    try { await q(sb.rpc('request_join', { p_code: code, p_full_name: ME.full_name, p_university_id: ME.university_id || '' })); toast('أُرسل طلب الانضمام.'); studentHome(); } catch (e) { fail(e); }
   };
 }
 
@@ -184,6 +253,7 @@ async function studentHome() {
 
   $app.innerHTML = `<h1>قضاياي</h1>${top}<h2>القضايا المسندة إليك</h2>
     ${asg.length ? `<div class="grid">${cards}</div>` : '<div class="card muted">لم تُسند إليك قضية بعد.</div>'}`;
+  await renderJoinBox();
 }
 
 async function studentCase(id) {
@@ -346,7 +416,7 @@ async function staffHome() {
 
 async function sectionData(id) {
   const sec = await q(sb.from('sections').select('*').eq('id', id).single());
-  const members = await q(sb.from('section_members').select('student_id,reopened_until,profiles(id,full_name,email)').eq('section_id', id));
+  const members = await q(sb.from('section_members').select('student_id,reopened_until,profiles(id,full_name,email,university_id)').eq('section_id', id));
   const asg = await q(sb.from('case_assignments').select('id,student_id,title,role,sequence').eq('section_id', id).order('sequence'));
   const stages = asg.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at').in('assignment_id', asg.map(a => a.id)).order('stage_no')) : [];
   return { sec, members, asg, stages };
@@ -354,7 +424,7 @@ async function sectionData(id) {
 
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
-  const tabs = [['matrix', 'مصفوفة الفصل'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والدعوات'], ['assign', 'إسناد قضية'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
+  const tabs = [['matrix', 'مصفوفة الفصل'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'إسناد قضية'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
   const head = `<p class="small"><a href="#/">← فصولي</a></p><h1>${esc(sec.title)}</h1>
     <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
@@ -404,44 +474,43 @@ async function sectionPage(id, tab) {
   }
 
   if (tab === 'students') {
-    const inv = await q(sb.from('section_invites').select('*').eq('section_id', id).order('created_at'));
-    const signed = {}; (await q(sb.rpc('section_invite_status', { sid: id }))).forEach(r => { if (r.signed_in_at) signed[r.email.toLowerCase()] = r.signed_in_at; });
-    $app.innerHTML = head + `
-      <div class="card"><h2 style="margin-top:0">دعوة الطلاب</h2>
-        <p class="small muted">يصل كل طالب رابط دخول إلى بريده، فيدخل إلى الفصل مباشرة.</p>
-        <div id="inv-rows"></div>
-        <div class="row" style="margin-top:10px"><button class="btn ghost" id="inv-add">+ طالب آخر</button><button class="btn" id="inv-send">إرسال الدعوات</button><span class="small muted" id="inv-msg"></span></div>
-        <details style="margin-top:12px"><summary class="small">أو الصق قائمة كاملة: اسم ثم بريد في كل سطر</summary><textarea id="inv-list" placeholder="محمد العتيبي, m.otaibi@example.com"></textarea></details></div>
-      <div class="card" style="padding:0"><table><tr><th>الطالب</th><th>البريد</th><th>الحالة</th>${ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : ''}<th></th></tr>
-        ${inv.map(i => {
-          const m = members.find(m => (m.profiles?.email || '').toLowerCase() === i.email.toLowerCase());
-          return `<tr><td>${esc(m?.profiles?.full_name || i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td>
-            <td>${signed[i.email.toLowerCase()] ? `<span class="badge b-approved">مسجّل</span> <span class="small muted">${dual(signed[i.email.toLowerCase()])}</span>` : '<span class="badge b-submitted">دعوة مرسلة</span>'}</td>
-            ${ME.role === 'supervisor' ? `<td>${m ? `<input type="date" data-reopen="${m.student_id}" value="${m.reopened_until || ''}" style="max-width:170px">` : ''}</td>` : ''}
-            <td>${signed[i.email.toLowerCase()] ? '' : `<button class="btn ghost" data-resend="${esc(i.email)}">إعادة الإرسال</button>`}</td></tr>`;
-        }).join('') || '<tr><td colspan="5" class="muted">لا دعوات بعد.</td></tr>'}</table></div>`;
-    const addRow = () => { const d = document.createElement('div'); d.className = 'grid inv-row'; d.innerHTML = '<div><label>اسم الطالب</label><input class="inv-name"></div><div><label>البريد الإلكتروني</label><input class="inv-email" type="email" dir="ltr" placeholder="name@example.com"></div>'; document.getElementById('inv-rows').appendChild(d); };
-    addRow(); document.getElementById('inv-add').onclick = addRow;
-    document.getElementById('inv-send').onclick = async () => {
-      const lines = document.getElementById('inv-list').value.split('\n').map(l => l.trim()).filter(Boolean);
-      const fromRows = [...$app.querySelectorAll('.inv-row')].map(r => ({ full_name: r.querySelector('.inv-name').value.trim(), email: normEmail(r.querySelector('.inv-email').value) })).filter(p => p.email.includes('@'));
-      const people = fromRows.concat(lines.map(l => { const p = l.split(/[,،\t]/).map(x => x.trim()); const email = normEmail(p.find(x => x.includes('@'))); const nm = p.filter(x => x !== email).join(' '); return { email, full_name: nm }; }).filter(p => p.email));
-      if (!people.length) return toast('اكتب بريد طالب واحد على الأقل.');
-      const msg = document.getElementById('inv-msg');
-      let ok = 0, failed = [];
-      for (const p of people) {
-        try {
-          await q(sb.from('section_invites').upsert({ section_id: id, email: p.email.toLowerCase(), full_name: p.full_name, invited_by: ME.id }, { onConflict: 'section_id,email' }));
-          await sendInvite(p.email, p.full_name); ok++;
-        } catch (e) { failed.push(p.email + ' (' + e.message + ')'); }
-        msg.textContent = `أُرسل ${ok} من ${people.length}`;
-      }
-      if (failed.length) await ask(`<h3>لم تُرسل بعض الدعوات</h3><p class="small">${failed.map(esc).join('<br>')}</p><p class="small muted">قد يكون السبب حدّ الإرسال في البريد. سُجّلت الدعوة، وتستطيع إعادة الإرسال لاحقاً.</p>`, 'حسناً');
-      sectionPage(id, 'students');
+    const reqs = await q(sb.from('join_requests').select('*').eq('section_id', id).order('created_at'));
+    const resets = await q(sb.from('password_reset_requests').select('*').eq('section_id', id).eq('status', 'pending').order('created_at'));
+    const pending = reqs.filter(r => r.status === 'pending');
+    let h = head;
+    h += '<div class="card"><div class="spread"><div><span class="muted small">رمز الفصل</span><div style="font-size:28px;font-weight:700;letter-spacing:6px" dir="ltr">' + esc(sec.join_code) + '</div></div>' +
+      '<div class="row">' + (sec.join_open ? '<span class="badge b-approved">التسجيل مفتوح</span>' : '<span class="badge b-locked">التسجيل مغلق</span>') +
+      '<button class="btn ghost" id="j-toggle">' + (sec.join_open ? 'إيقاف التسجيل' : 'فتح التسجيل') + '</button><button class="btn ghost" id="j-regen">تغيير الرمز</button></div></div>' +
+      '<p class="small muted" style="margin-bottom:0">أرسل للطلاب: افتحوا tahkim-sim.github.io، واضغطوا «تسجيل جديد»، واكتبوا رمز الفصل ' + esc(sec.join_code) + '.</p></div>';
+    h += '<h2>طلبات الانضمام' + (pending.length ? ' (' + pending.length + ')' : '') + '</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>التاريخ</th><th></th></tr>';
+    h += pending.map(r => '<tr><td>' + esc(r.full_name) + '</td><td dir="ltr">' + esc(r.university_id) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-approve="' + r.id + '">قبول</button><button class="btn ghost" data-reject="' + r.id + '">رفض</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلبات جديدة.</td></tr>';
+    h += '</table></div>';
+    if (resets.length) {
+      h += '<h2>طلبات كلمة مرور جديدة (' + resets.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الطالب</th><th>التاريخ</th><th></th></tr>';
+      h += resets.map(r => '<tr><td>' + esc(name(r.student_id)) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-reset-ok="' + r.id + '">إرسال رابط كلمة مرور جديدة</button><button class="btn ghost" data-reset-no="' + r.id + '">رفض</button></div></td></tr>').join('');
+      h += '</table></div>';
+    }
+    h += '<h2>طلاب الفصل (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : '') + '</tr>';
+    h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
+      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '</tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
+    h += '</table></div>';
+    $app.innerHTML = h;
+    document.getElementById('j-toggle').onclick = async () => { try { await q(sb.from('sections').update({ join_open: !sec.join_open }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
+    document.getElementById('j-regen').onclick = async () => {
+      if (!await ask('<h3>تغيير رمز الفصل</h3><p>لن يعمل الرمز القديم بعد التغيير. ولا يتأثر الطلاب المسجلون.</p>', 'تغيير')) return;
+      try { await q(sb.rpc('regenerate_join_code', { p_section: id })); sectionPage(id, 'students'); } catch (e) { fail(e); }
     };
-    $app.querySelectorAll('[data-resend]').forEach(b => b.onclick = async () => {
-      try { await sendInvite(b.dataset.resend); toast('أُعيد الإرسال.'); } catch (e) { fail(e); }
+    $app.querySelectorAll('[data-approve]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_join', { p_request: b.dataset.approve, p_approve: true })); toast('قُبل الطالب.'); sectionPage(id, 'students'); } catch (e) { fail(e); } });
+    $app.querySelectorAll('[data-reject]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_join', { p_request: b.dataset.reject, p_approve: false })); sectionPage(id, 'students'); } catch (e) { fail(e); } });
+    $app.querySelectorAll('[data-reset-ok]').forEach(b => b.onclick = async () => {
+      try {
+        const mail = await q(sb.rpc('decide_reset', { p_request: b.dataset.resetOk, p_sent: true }));
+        const { error } = await inviteClient.auth.signInWithOtp({ email: mail, options: { emailRedirectTo: location.origin + location.pathname + '?setpw=1', shouldCreateUser: false } });
+        if (error) throw error;
+        toast('أُرسل الرابط إلى الطالب.'); sectionPage(id, 'students');
+      } catch (e) { fail(e); }
     });
+    $app.querySelectorAll('[data-reset-no]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_reset', { p_request: b.dataset.resetNo, p_sent: false })); sectionPage(id, 'students'); } catch (e) { fail(e); } });
     $app.querySelectorAll('[data-reopen]').forEach(inp => inp.onchange = async () => {
       try { await q(sb.from('section_members').update({ reopened_until: inp.value || null }).eq('section_id', id).eq('student_id', inp.dataset.reopen)); toast('حُفظ.'); } catch (e) { fail(e); }
     });
