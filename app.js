@@ -1,0 +1,694 @@
+/* نظام محاكاة التدريب في التحكيم — الواجهة */
+'use strict';
+
+const sb = supabase.createClient(window.APP_CONFIG.url, window.APP_CONFIG.key, { auth: { flowType: 'implicit', detectSessionInUrl: true, persistSession: true } });
+const $app = document.getElementById('app');
+const $nav = document.getElementById('nav');
+let ME = null; // { id, email, full_name, role }
+
+// ---------------------------------------------------------------- أدوات عامة
+const ROLE_LABEL = {
+  claimant_counsel: 'وكيل المدعي', respondent_counsel: 'وكيل المدعى عليه', secretary: 'أمين سر الهيئة',
+  sole_arbitrator: 'محكّم فرد', tribunal_chair: 'رئيس هيئة ثلاثية', court: 'المحكمة المختصة'
+};
+const STATUS_LABEL = {
+  locked: 'مقفلة', open: 'بانتظار عملك', submitted: 'قيد مراجعة المدرّس',
+  approved: 'مُجازة', approved_with_notes: 'مُجازة مع ملاحظات', returned: 'مطلوب إعادة'
+};
+const STAFF_STATUS_LABEL = { ...STATUS_LABEL, open: 'لم يسلّم', submitted: 'بانتظار مراجعتك' };
+const DECISION_LABEL = { approved: 'إجازة', approved_with_notes: 'إجازة مع ملاحظات', returned: 'إعادة' };
+const USER_ROLE_LABEL = { supervisor: 'مشرف', instructor: 'مدرّس', student: 'طالب' };
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clean = html => DOMPurify.sanitize(html || '', { USE_PROFILES: { html: true } });
+const badge = (st, labels = STATUS_LABEL) => `<span class="badge b-${esc(st)}">${esc(labels[st] || st)}</span>`;
+
+const fmtH = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+const fmtG = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'numeric', year: 'numeric' });
+const fmtT = new Intl.DateTimeFormat('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
+function dual(d, withTime = false) {
+  if (!d) return '—';
+  const x = new Date(d);
+  return `${fmtH.format(x)} (${fmtG.format(x)})${withTime ? ' — ' + fmtT.format(x) : ''}`;
+}
+function lateBy(due, at) {
+  if (!due) return '';
+  const ms = new Date(at || Date.now()) - new Date(due);
+  if (ms <= 0) return '';
+  const h = Math.round(ms / 36e5);
+  return h < 24 ? `${h} ساعة` : `${Math.round(h / 24)} يوم`;
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), 3500);
+}
+function ask(html, okLabel = 'تأكيد', danger = false) {
+  return new Promise(resolve => {
+    const m = document.getElementById('modal');
+    document.getElementById('modal-body').innerHTML = html;
+    const a = document.getElementById('modal-actions');
+    a.innerHTML = `<button class="btn ${danger ? 'danger' : ''}" data-ok>${esc(okLabel)}</button><button class="btn ghost" data-no>إلغاء</button>`;
+    m.classList.remove('hidden');
+    a.querySelector('[data-ok]').onclick = () => { m.classList.add('hidden'); resolve(true); };
+    a.querySelector('[data-no]').onclick = () => { m.classList.add('hidden'); resolve(false); };
+  });
+}
+function fail(e) { console.error(e); toast('تعذّر: ' + (e?.message || e)); }
+async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
+function download(name, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+const isStaff = () => ME && (ME.role === 'instructor' || ME.role === 'supervisor');
+
+// ---------------------------------------------------------------- الدخول
+function renderLogin(msg = '') {
+  $nav.innerHTML = '';
+  $app.innerHTML = `
+  <div class="login card">
+    <h1>الدخول</h1>
+    <p class="muted">أدخل بريدك الإلكتروني المسجّل، وسيصلك رابط الدخول. لا حاجة إلى كلمة مرور.</p>
+    <label>البريد الإلكتروني</label>
+    <input id="email" type="email" dir="ltr" autocomplete="email" placeholder="name@example.com">
+    <div class="row" style="margin-top:14px"><button class="btn" id="send">أرسل رابط الدخول</button></div>
+    <p class="small muted" id="msg">${esc(msg)}</p>
+  </div>`;
+  const go = async () => {
+    const email = document.getElementById('email').value.trim();
+    if (!email) return;
+    const b = document.getElementById('send'); b.disabled = true;
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } });
+    b.disabled = false;
+    document.getElementById('msg').textContent = error
+      ? 'تعذّر الإرسال: ' + error.message
+      : 'أُرسل رابط الدخول إلى بريدك. افتحه من الجهاز نفسه، وإن لم تجده فانظر في البريد غير المرغوب فيه.';
+  };
+  document.getElementById('send').onclick = go;
+  document.getElementById('email').onkeydown = e => { if (e.key === 'Enter') go(); };
+}
+
+async function loadMe() {
+  await sb.rpc('claim_my_invites');
+  const { data: { user } } = await sb.auth.getUser();
+  ME = await q(sb.from('profiles').select('*').eq('id', user.id).single());
+}
+
+function renderNav() {
+  const h = location.hash || '#/';
+  const link = (href, label) => `<a href="${href}" class="${h === href || (href !== '#/' && h.startsWith(href)) ? 'on' : ''}">${label}</a>`;
+  let html = '';
+  if (ME.role === 'student') html += link('#/', 'قضاياي');
+  if (isStaff()) html += link('#/', 'فصولي') + link('#/bank', 'بنك القضايا');
+  if (ME.role === 'supervisor') html += link('#/admin', 'لوحة المشرف');
+  html += `<span class="who">${esc(ME.full_name || ME.email)} · ${USER_ROLE_LABEL[ME.role]}</span><button id="logout">خروج</button>`;
+  $nav.innerHTML = html;
+  document.getElementById('logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; };
+}
+
+// ---------------------------------------------------------------- الموجّه
+async function route() {
+  if (!ME) return;
+  renderNav();
+  const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
+  try {
+    if (parts[0] === 'case') return await studentCase(parts[1]);
+    if (parts[0] === 'section' && isStaff()) return await sectionPage(parts[1], parts[2] || 'matrix');
+    if (parts[0] === 'assignment' && isStaff()) return await staffAssignment(parts[1]);
+    if (parts[0] === 'bank' && isStaff()) return await bankPage(parts[1]);
+    if (parts[0] === 'admin' && ME.role === 'supervisor') return await adminPage();
+    if (isStaff()) return await staffHome();
+    return await studentHome();
+  } catch (e) { fail(e); $app.innerHTML = `<div class="card">حدث خطأ أثناء التحميل: ${esc(e.message)}</div>`; }
+}
+window.addEventListener('hashchange', route);
+
+// ================================================================ الطالب
+async function studentHome() {
+  const asg = await q(sb.from('case_assignments').select('id,title,role,sequence,section_id,sections(title)').eq('student_id', ME.id).order('sequence'));
+  const ids = asg.map(a => a.id);
+  const stages = ids.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at').in('assignment_id', ids).order('stage_no')) : [];
+  const reviews = await q(sb.from('reviews').select('feedback,decision,released_at,submissions(stage_id)').eq('released', true).order('released_at', { ascending: false }).limit(1));
+  const upcoming = stages.filter(s => ['open', 'returned'].includes(s.status) && s.due_at).sort((a, b) => new Date(a.due_at) - new Date(b.due_at))[0];
+
+  let top = '<div class="kpi">';
+  top += `<div class="card"><span class="muted small">أقرب موعد تسليم</span><b style="font-size:16px">${upcoming ? dual(upcoming.due_at, true) : 'لا يوجد'}</b></div>`;
+  top += `<div class="card"><span class="muted small">آخر ملاحظة من المدرّس</span><div>${reviews[0] ? esc((reviews[0].feedback || '').slice(0, 140)) || badge(reviews[0].decision, DECISION_LABEL) : '<span class="muted">لا توجد بعد</span>'}</div></div>`;
+  top += '</div>';
+
+  const cards = asg.map(a => {
+    const st = stages.filter(s => s.assignment_id === a.id);
+    const cur = st.find(s => ['open', 'returned', 'submitted'].includes(s.status)) || st[st.length - 1];
+    return `<a class="card" href="#/case/${a.id}" style="display:block;text-decoration:none;color:inherit">
+      <div class="spread"><strong>${esc(a.title)}</strong>${cur ? badge(cur.status) : ''}</div>
+      <div class="muted small">دورك: ${esc(ROLE_LABEL[a.role])} · ${esc(a.sections?.title || '')}</div>
+      ${cur ? `<div class="small">المرحلة الحالية: ${esc(cur.title || 'المرحلة ' + cur.stage_no)}${cur.due_at ? ' · الموعد: ' + dual(cur.due_at) : ''}</div>` : ''}
+    </a>`;
+  }).join('');
+
+  $app.innerHTML = `<h1>قضاياي</h1>${top}<h2>القضايا المسندة إليك</h2>
+    ${asg.length ? `<div class="grid">${cards}</div>` : '<div class="card muted">لم تُسند إليك قضية بعد.</div>'}`;
+}
+
+async function studentCase(id) {
+  const a = await q(sb.from('case_assignments').select('*,sections(title)').eq('id', id).single());
+  const stages = await q(sb.from('stages').select('*').eq('assignment_id', id).order('stage_no'));
+  const total = await q(sb.rpc('assignment_stage_count', { aid: id }));
+  const sids = stages.map(s => s.id);
+  const subs = sids.length ? await q(sb.from('submissions').select('id,stage_id,version,body,is_late,submitted_at').in('stage_id', sids).order('version')) : [];
+  const revs = subs.length ? await q(sb.from('reviews').select('submission_id,decision,score,feedback,released_at').in('submission_id', subs.map(s => s.id)).eq('released', true)) : [];
+  const drafts = sids.length ? await q(sb.from('drafts').select('stage_id,body,updated_at').in('stage_id', sids)) : [];
+  const inq = await q(sb.from('inquiries').select('*').eq('assignment_id', id).order('created_at', { ascending: false }));
+  const sc = a.student_content || {};
+
+  const docs = (list) => (list || []).map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('');
+
+  const stageHtml = stages.map(s => {
+    const mySubs = subs.filter(x => x.stage_id === s.id);
+    const subsHtml = mySubs.map(x => {
+      const r = revs.find(r => r.submission_id === x.id);
+      return `<details class="doc"><summary>تسليمك — النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? '<span class="badge b-late">متأخر</span>' : ''}</summary>
+        <div class="rendered">${clean(x.body)}</div>
+        ${r ? `<div class="feedback ${r.decision === 'returned' ? 'returned' : ''}"><strong>قرار المدرّس: ${esc(DECISION_LABEL[r.decision])}</strong>${r.score != null ? ` · الدرجة: ${r.score}` : ''}<div style="white-space:pre-wrap">${esc(r.feedback || '')}</div></div>` : ''}
+      </details>`;
+    }).join('');
+    const canWrite = ['open', 'returned'].includes(s.status);
+    const d = drafts.find(x => x.stage_id === s.id);
+    const late = s.due_at && new Date() > new Date(s.due_at);
+    return `<div class="card" id="st-${s.id}">
+      <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status)}</div>
+      ${s.due_at ? `<div class="small ${late && canWrite ? '' : 'muted'}">الموعد النهائي: ${dual(s.due_at, true)}${late && canWrite ? ` <span class="badge b-late">فات الموعد بـ ${lateBy(s.due_at)}، والتسليم ما زال متاحاً</span>` : ''}</div>` : ''}
+      <h3>المطلوب منك</h3><div>${clean(s.task)}</div>
+      ${(s.criteria || []).length ? `<h3>معايير الإجازة</h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+      ${(s.documents || []).length ? `<h3>مستندات هذه المرحلة</h3>${docs(s.documents)}` : ''}
+      ${subsHtml ? `<h3>تسليماتك</h3>${subsHtml}` : ''}
+      ${canWrite ? `<h3>${s.status === 'returned' ? 'النسخة المعدّلة' : 'عملك'}</h3>
+        <div class="toolbar" data-for="${s.id}">
+          <button data-cmd="bold"><b>عريض</b></button>
+          <button data-cmd="formatBlock" data-val="h3">عنوان</button>
+          <button data-cmd="formatBlock" data-val="p">فقرة</button>
+          <button data-cmd="insertOrderedList">ترقيم</button>
+          <button data-cmd="insertUnorderedList">بنود</button>
+          <button data-cmd="justifyRight">يمين</button>
+          <button data-cmd="justifyCenter">وسط</button>
+        </div>
+        <div class="editor" contenteditable="true" data-stage="${s.id}">${d ? clean(d.body) : ''}</div>
+        <div class="spread" style="margin-top:8px"><span class="small muted" data-saved="${s.id}">${d ? 'آخر حفظ للمسودة: ' + dual(d.updated_at, true) : 'تُحفظ المسودة تلقائياً أثناء الكتابة.'}</span>
+        <button class="btn" data-submit="${s.id}">تسليم المرحلة</button></div>` : ''}
+    </div>`;
+  }).join('');
+
+  const locked = (total || 0) - stages.length;
+
+  $app.innerHTML = `
+    <p class="small"><a href="#/">← قضاياي</a></p>
+    <h1>${esc(a.title)}</h1>
+    <p class="muted">دورك في هذه القضية: <strong>${esc(ROLE_LABEL[a.role])}</strong> · ${esc(a.sections?.title || '')}</p>
+    <div class="tabs"><a href="javascript:void 0" data-tab="file" class="on">ملف القضية</a><a href="javascript:void 0" data-tab="stages">المراحل</a><a href="javascript:void 0" data-tab="ask">الاستفسارات</a></div>
+    <section data-pane="file">
+      ${sc.facts_html ? `<div class="card"><h2 style="margin-top:0">الوقائع</h2>${clean(sc.facts_html)}</div>` : ''}
+      ${(sc.documents || []).length ? `<div class="card"><h2 style="margin-top:0">المستندات</h2>${docs(sc.documents)}</div>` : ''}
+    </section>
+    <section data-pane="stages" class="hidden">${stageHtml}${locked > 0 ? `<div class="card muted">تبقّى ${locked} من المراحل، تُفتح بعد إجازة ما قبلها.</div>` : ''}</section>
+    <section data-pane="ask" class="hidden">
+      <div class="card"><h3 style="margin-top:0">استفسار جديد للمدرّس</h3>
+        <label>المرحلة (اختياري)</label><select id="iq-stage"><option value="">عام</option>${stages.map(s => `<option value="${s.stage_no}">المرحلة ${s.stage_no}</option>`).join('')}</select>
+        <label>نص الاستفسار</label><textarea id="iq-text"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn" id="iq-send">إرسال</button></div></div>
+      ${inq.map(i => `<div class="card"><div class="small muted">${dual(i.created_at, true)}${i.stage_no ? ' · المرحلة ' + i.stage_no : ''}</div><div style="white-space:pre-wrap">${esc(i.question)}</div>
+        ${i.answer ? `<div class="feedback"><strong>ردّ المدرّس</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : '<div class="small muted">لم يُردّ بعد.</div>'}</div>`).join('')}
+    </section>`;
+
+  // التبويبات
+  $app.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => {
+    $app.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === t));
+    $app.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t.dataset.tab));
+  });
+  if (stages.some(s => ['open', 'returned'].includes(s.status))) $app.querySelector('[data-tab="stages"]').click();
+
+  // المحرر: شريط التنسيق
+  $app.querySelectorAll('.toolbar button').forEach(b => b.onmousedown = e => {
+    e.preventDefault(); document.execCommand(b.dataset.cmd, false, b.dataset.val || null);
+  });
+
+  // المحرر: الحفظ التلقائي وعدّ اللصق
+  $app.querySelectorAll('.editor').forEach(ed => {
+    const stage = ed.dataset.stage;
+    const key = 'pasted:' + stage;
+    let pasted = Number(localStorage.getItem(key) || 0);
+    let timer = null;
+    const save = async () => {
+      try {
+        await q(sb.rpc('save_draft', { p_stage: stage, p_body: ed.innerHTML, p_pasted: pasted }));
+        $app.querySelector(`[data-saved="${stage}"]`).textContent = 'حُفظت المسودة ' + fmtT.format(new Date());
+      } catch (e) { $app.querySelector(`[data-saved="${stage}"]`).textContent = 'تعذّر حفظ المسودة، تحقق من الاتصال.'; }
+    };
+    ed.addEventListener('paste', e => {
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      pasted += text.length;
+      try { localStorage.setItem(key, String(pasted)); } catch (_) {}
+      document.execCommand('insertText', false, text);
+    });
+    ed.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 2500); });
+    ed._pasted = () => pasted;
+    ed._clearPasted = () => { try { localStorage.removeItem(key); } catch (_) {} };
+  });
+
+  $app.querySelectorAll('[data-submit]').forEach(b => b.onclick = async () => {
+    const ed = $app.querySelector(`.editor[data-stage="${b.dataset.submit}"]`);
+    if (!ed.innerText.trim()) return toast('لا يمكن تسليم عمل فارغ.');
+    if (!await ask('<h3>تسليم المرحلة</h3><p>بعد التسليم لا يمكنك التعديل إلا إذا طلب المدرّس الإعادة. هل تريد التسليم الآن؟</p>', 'سلّم')) return;
+    b.disabled = true;
+    try {
+      await q(sb.rpc('submit_stage', { p_stage: b.dataset.submit, p_body: ed.innerHTML, p_pasted: ed._pasted() }));
+      ed._clearPasted(); toast('تم التسليم.'); studentCase(id);
+    } catch (e) { b.disabled = false; fail(e); }
+  });
+
+  const iq = document.getElementById('iq-send');
+  if (iq) iq.onclick = async () => {
+    const text = document.getElementById('iq-text').value.trim();
+    if (!text) return;
+    const sn = document.getElementById('iq-stage').value;
+    try {
+      await q(sb.from('inquiries').insert({ section_id: a.section_id, student_id: ME.id, assignment_id: id, stage_no: sn ? Number(sn) : null, question: text }));
+      toast('أُرسل الاستفسار.'); studentCase(id);
+    } catch (e) { fail(e); }
+  };
+}
+
+// ================================================================ المدرّس
+async function staffHome() {
+  let qq = sb.from('sections').select('*').order('starts_on', { ascending: false });
+  if (ME.role !== 'supervisor') qq = qq.or(`instructor_id.eq.${ME.id},co_instructor_id.eq.${ME.id}`);
+  const secs = await q(qq);
+  const today = new Date().toISOString().slice(0, 10);
+  $app.innerHTML = `<h1>فصولي</h1>
+    <div class="grid">${secs.map(s => `<a class="card" href="#/section/${s.id}" style="display:block;text-decoration:none;color:inherit">
+      <div class="spread"><strong>${esc(s.title)}</strong>${s.ends_on < today ? '<span class="badge b-locked">مؤرشف</span>' : '<span class="badge b-approved">قائم</span>'}</div>
+      <div class="small muted">${esc([s.course_code, s.term].filter(Boolean).join(' · '))}</div>
+      <div class="small">من ${dual(s.starts_on)} إلى ${dual(s.ends_on)}</div></a>`).join('') || '<div class="card muted">لا توجد فصول بعد.</div>'}</div>
+    <div class="card"><h2 style="margin-top:0">إنشاء فصل جديد</h2>
+      <div class="grid">
+        <div><label>اسم الفصل</label><input id="s-title" placeholder="التدريب الميداني في التحكيم — الشعبة 1"></div>
+        <div><label>اسم المقرر ورمزه</label><input id="s-code" placeholder="قضا 0000"></div>
+        <div><label>الفصل الدراسي</label><input id="s-term" placeholder="الفصل الثاني 1448هـ"></div>
+        <div><label>تاريخ البداية</label><input id="s-start" type="date"></div>
+        <div><label>تاريخ النهاية</label><input id="s-end" type="date"></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn" id="s-create">إنشاء الفصل</button></div></div>`;
+  document.getElementById('s-create').onclick = async () => {
+    const v = id => document.getElementById(id).value.trim();
+    if (!v('s-title') || !v('s-start') || !v('s-end')) return toast('أكمل الاسم وتاريخي البداية والنهاية.');
+    try {
+      const s = await q(sb.from('sections').insert({ title: v('s-title'), course_code: v('s-code') || null, term: v('s-term') || null, starts_on: v('s-start'), ends_on: v('s-end'), instructor_id: ME.id }).select().single());
+      location.hash = '#/section/' + s.id;
+    } catch (e) { fail(e); }
+  };
+}
+
+async function sectionData(id) {
+  const sec = await q(sb.from('sections').select('*').eq('id', id).single());
+  const members = await q(sb.from('section_members').select('student_id,reopened_until,profiles(id,full_name,email)').eq('section_id', id));
+  const asg = await q(sb.from('case_assignments').select('id,student_id,title,role,sequence').eq('section_id', id).order('sequence'));
+  const stages = asg.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at').in('assignment_id', asg.map(a => a.id)).order('stage_no')) : [];
+  return { sec, members, asg, stages };
+}
+
+async function sectionPage(id, tab) {
+  const { sec, members, asg, stages } = await sectionData(id);
+  const tabs = [['matrix', 'مصفوفة الفصل'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والدعوات'], ['assign', 'إسناد قضية'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
+  const head = `<p class="small"><a href="#/">← فصولي</a></p><h1>${esc(sec.title)}</h1>
+    <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
+    <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
+  const name = sid => { const m = members.find(m => m.student_id === sid); return m?.profiles?.full_name || m?.profiles?.email || '—'; };
+
+  if (tab === 'matrix' || tab === 'present') {
+    const present = tab === 'present';
+    const seqs = [...new Set(asg.map(a => a.sequence))].sort((a, b) => a - b);
+    const rows = members.map((m, i) => {
+      const cells = seqs.map(sq => {
+        const a = asg.find(a => a.student_id === m.student_id && a.sequence === sq);
+        if (!a) return '<td class="muted">—</td>';
+        const st = stages.filter(s => s.assignment_id === a.id);
+        const dots = st.map(s => {
+          const late = s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at);
+          return `<span class="dot d-${s.status}" title="المرحلة ${s.stage_no}: ${esc(STAFF_STATUS_LABEL[s.status])}${late ? ' (متأخر)' : ''}" style="${late ? 'outline:2px solid var(--bad)' : ''}"></span>`;
+        }).join('');
+        return `<td>${present ? dots : `<a href="#/assignment/${a.id}" style="text-decoration:none">${dots}</a>`}</td>`;
+      }).join('');
+      const label = present && !sectionPage._names ? `طالب ${i + 1}` : esc(m.profiles?.full_name || m.profiles?.email);
+      return `<tr><td>${label}</td>${cells}</tr>`;
+    }).join('');
+    const legend = ['locked', 'open', 'submitted', 'approved', 'returned'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
+    $app.innerHTML = (present ? `<h1>${esc(sec.title)}</h1>` : head) + `
+      <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span></div>
+      <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات</button>`}</div></div>
+      <div class="card" style="overflow:auto;padding:0;margin-top:12px"><table class="matrix"><tr><th>الطالب</th>${seqs.map(sq => { const a = asg.find(a => a.sequence === sq); return `<th>القضية ${sq}<div class="small muted">${esc(ROLE_LABEL[a?.role] || '')}</div></th>`; }).join('')}</tr>${rows || `<tr><td colspan="${seqs.length + 1}" class="muted">لا طلاب بعد.</td></tr>`}</table></div>`;
+    const nb = document.getElementById('names');
+    if (nb) nb.onclick = () => { sectionPage._names = !sectionPage._names; sectionPage(id, 'present'); };
+    const ex = document.getElementById('export');
+    if (ex) ex.onclick = () => exportGrades(id, members, asg, stages);
+    return;
+  }
+
+  if (tab === 'queue') {
+    const waiting = stages.filter(s => s.status === 'submitted');
+    const subs = waiting.length ? await q(sb.from('submissions').select('stage_id,submitted_at,is_late,version').in('stage_id', waiting.map(s => s.id)).order('submitted_at')) : [];
+    const latest = {}; subs.forEach(s => latest[s.stage_id] = s);
+    const list = waiting.map(s => ({ s, sub: latest[s.id], a: asg.find(a => a.id === s.assignment_id) })).sort((x, y) => new Date(x.sub?.submitted_at) - new Date(y.sub?.submitted_at));
+    const inq = await q(sb.from('inquiries').select('id').eq('section_id', id).is('answer', null));
+    $app.innerHTML = head + `
+      ${inq.length ? `<div class="card"><a href="#/section/${id}/inquiries">${inq.length} استفسار بانتظار ردّك</a></div>` : ''}
+      <div class="card" style="padding:0"><table><tr><th>الطالب</th><th>القضية</th><th>المرحلة</th><th>سُلّمت</th><th></th></tr>
+      ${list.map(({ s, sub, a }) => `<tr><td>${esc(name(a.student_id))}</td><td>${esc(a.title)}</td><td>${s.stage_no}: ${esc(s.title)}${sub?.version > 1 ? ` (نسخة ${sub.version})` : ''}</td>
+        <td>${dual(sub?.submitted_at, true)} ${sub?.is_late ? '<span class="badge b-late">متأخر</span>' : ''}</td><td><a href="#/assignment/${a.id}">مراجعة</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا تسليمات بانتظار المراجعة.</td></tr>'}</table></div>`;
+    return;
+  }
+
+  if (tab === 'students') {
+    const inv = await q(sb.from('section_invites').select('*').eq('section_id', id).order('created_at'));
+    $app.innerHTML = head + `
+      <div class="card"><h2 style="margin-top:0">دعوة الطلاب</h2>
+        <p class="small muted">اكتب كل طالب في سطر: الاسم، ثم فاصلة، ثم البريد. يصل كل طالب رابط دخول إلى بريده، فيدخل إلى الفصل مباشرة.</p>
+        <textarea id="inv-list" placeholder="محمد العتيبي, m.otaibi@example.com&#10;سالم الحربي, salem@example.com"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn" id="inv-send">إرسال الدعوات</button><span class="small muted" id="inv-msg"></span></div></div>
+      <div class="card" style="padding:0"><table><tr><th>الطالب</th><th>البريد</th><th>الحالة</th>${ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : ''}<th></th></tr>
+        ${inv.map(i => {
+          const m = members.find(m => (m.profiles?.email || '').toLowerCase() === i.email.toLowerCase());
+          return `<tr><td>${esc(m?.profiles?.full_name || i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td>
+            <td>${i.claimed_at ? '<span class="badge b-approved">دخل الفصل</span>' : '<span class="badge b-submitted">لم يدخل بعد</span>'}</td>
+            ${ME.role === 'supervisor' ? `<td>${m ? `<input type="date" data-reopen="${m.student_id}" value="${m.reopened_until || ''}" style="max-width:170px">` : ''}</td>` : ''}
+            <td>${i.claimed_at ? '' : `<button class="btn ghost" data-resend="${esc(i.email)}">إعادة الإرسال</button>`}</td></tr>`;
+        }).join('') || '<tr><td colspan="5" class="muted">لا دعوات بعد.</td></tr>'}</table></div>`;
+    document.getElementById('inv-send').onclick = async () => {
+      const lines = document.getElementById('inv-list').value.split('\n').map(l => l.trim()).filter(Boolean);
+      const people = lines.map(l => { const p = l.split(/[,،\t]/).map(x => x.trim()); const email = p.find(x => x.includes('@')); const nm = p.filter(x => x !== email).join(' '); return { email, full_name: nm }; }).filter(p => p.email);
+      if (!people.length) return toast('لم أجد بريداً صحيحاً في القائمة.');
+      const msg = document.getElementById('inv-msg');
+      let ok = 0, failed = [];
+      for (const p of people) {
+        try {
+          await q(sb.from('section_invites').upsert({ section_id: id, email: p.email.toLowerCase(), full_name: p.full_name, invited_by: ME.id }, { onConflict: 'section_id,email' }));
+          await sendInvite(p.email, p.full_name); ok++;
+        } catch (e) { failed.push(p.email + ' (' + e.message + ')'); }
+        msg.textContent = `أُرسل ${ok} من ${people.length}`;
+      }
+      if (failed.length) await ask(`<h3>لم تُرسل بعض الدعوات</h3><p class="small">${failed.map(esc).join('<br>')}</p><p class="small muted">قد يكون السبب حدّ الإرسال في البريد. سُجّلت الدعوة، وتستطيع إعادة الإرسال لاحقاً.</p>`, 'حسناً');
+      sectionPage(id, 'students');
+    };
+    $app.querySelectorAll('[data-resend]').forEach(b => b.onclick = async () => {
+      try { await sendInvite(b.dataset.resend); toast('أُعيد الإرسال.'); } catch (e) { fail(e); }
+    });
+    $app.querySelectorAll('[data-reopen]').forEach(inp => inp.onchange = async () => {
+      try { await q(sb.from('section_members').update({ reopened_until: inp.value || null }).eq('section_id', id).eq('student_id', inp.dataset.reopen)); toast('حُفظ.'); } catch (e) { fail(e); }
+    });
+    return;
+  }
+
+  if (tab === 'assign') {
+    const temps = await q(sb.from('case_templates').select('id,title,bank,content').order('created_at'));
+    const nextSeq = (Math.max(0, ...asg.map(a => a.sequence)) || 0) + 1;
+    $app.innerHTML = head + `
+      <div class="card"><h2 style="margin-top:0">إسناد قضية</h2>
+        <label>القضية</label><select id="as-t">${temps.map(t => `<option value="${t.id}">${esc(t.title)}${t.bank === 'public' ? ' (البنك العام)' : ''}</option>`).join('')}</select>
+        <div class="grid">
+          <div><label>دور الطالب</label><select id="as-role">${Object.entries(ROLE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+          <div><label>رقم القضية في خطة الفصل</label><input id="as-seq" type="number" min="1" value="${nextSeq}"></div>
+          <div><label>تاريخ فتح المرحلة الأولى</label><input id="as-start" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+        </div>
+        <label>الطلاب</label>
+        <div>${members.map(m => `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" value="${m.student_id}" checked style="width:auto"> ${esc(m.profiles?.full_name || m.profiles?.email)}</label>`).join('') || '<span class="muted">لا طلاب في الفصل بعد.</span>'}</div>
+        <p class="small muted">يأخذ كل طالب نسخة مستقلة من القضية بمراحلها ومواعيدها، وتُحسب مواعيد المراحل من تاريخ الفتح بحسب المدد المقترحة في القضية، وتستطيع تعديلها لاحقاً.</p>
+        <div class="row"><button class="btn" id="as-go">إسناد</button></div></div>`;
+    const tsel = document.getElementById('as-t');
+    const syncRole = () => { const t = temps.find(t => t.id === tsel.value); if (t?.content?.role) document.getElementById('as-role').value = t.content.role; };
+    tsel.onchange = syncRole; syncRole();
+    document.getElementById('as-go').onclick = async () => {
+      const t = temps.find(t => t.id === tsel.value);
+      const studs = [...$app.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value);
+      if (!t || !studs.length) return toast('اختر القضية والطلاب.');
+      const role = document.getElementById('as-role').value, seq = Number(document.getElementById('as-seq').value || 1);
+      const start = new Date(document.getElementById('as-start').value + 'T08:00:00');
+      if (!await ask(`<h3>إسناد «${esc(t.title)}»</h3><p>إلى ${studs.length} من الطلاب، بدور ${esc(ROLE_LABEL[role])}.</p>`, 'إسناد')) return;
+      try {
+        for (const sid of studs) await assignCase(id, sid, t, role, seq, start);
+        toast('تم الإسناد.'); location.hash = `#/section/${id}/matrix`;
+      } catch (e) { fail(e); }
+    };
+    return;
+  }
+
+  if (tab === 'inquiries') {
+    const inq = await q(sb.from('inquiries').select('*').eq('section_id', id).order('created_at', { ascending: false }));
+    $app.innerHTML = head + inq.map(i => `<div class="card"><div class="spread"><strong>${esc(name(i.student_id))}</strong><span class="small muted">${dual(i.created_at, true)}${i.stage_no ? ' · المرحلة ' + i.stage_no : ''}</span></div>
+      <div style="white-space:pre-wrap">${esc(i.question)}</div>
+      ${i.answer ? `<div class="feedback"><strong>ردّك</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : `<label>الرد</label><textarea data-ans="${i.id}"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-reply="${i.id}">إرسال الرد</button></div>`}</div>`).join('') || head + '<div class="card muted">لا استفسارات.</div>';
+    $app.querySelectorAll('[data-reply]').forEach(b => b.onclick = async () => {
+      const t = $app.querySelector(`[data-ans="${b.dataset.reply}"]`).value.trim(); if (!t) return;
+      try { await q(sb.from('inquiries').update({ answer: t, answered_by: ME.id, answered_at: new Date().toISOString() }).eq('id', b.dataset.reply)); toast('أُرسل الرد.'); sectionPage(id, 'inquiries'); } catch (e) { fail(e); }
+    });
+    return;
+  }
+
+  if (tab === 'claude') {
+    $app.innerHTML = head + `
+      <div class="card"><h2 style="margin-top:0">١. تصدير التسليمات لمراجعة Claude</h2>
+        <p class="small muted">ينزّل ملفاً بكل تسليم بانتظار المراجعة، مع مهمة المرحلة ومعاييرها وفخاخ القضية. أحضر الملف إلى محادثة Claude واطلب مسودات التقييم.</p>
+        <button class="btn" id="cl-export">تنزيل ملف التسليمات</button></div>
+      <div class="card"><h2 style="margin-top:0">٢. استيراد مسودات التقييم</h2>
+        <p class="small muted">الصق هنا النص الذي يعيده Claude. تدخل المسودات إلى صفحة كل تسليم، ولا يراها الطالب حتى تعتمدها.</p>
+        <textarea id="cl-json" style="min-height:160px" dir="ltr"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn" id="cl-import">استيراد</button></div></div>`;
+    document.getElementById('cl-export').onclick = async () => {
+      try {
+        const waiting = stages.filter(s => s.status === 'submitted');
+        if (!waiting.length) return toast('لا تسليمات بانتظار المراجعة.');
+        const full = await q(sb.from('stages').select('id,assignment_id,stage_no,title,task,criteria').in('id', waiting.map(s => s.id)));
+        const subs = await q(sb.from('submissions').select('id,stage_id,version,body,is_late,submitted_at').in('stage_id', waiting.map(s => s.id)));
+        const keys = await q(sb.from('case_assignment_keys').select('*').in('assignment_id', [...new Set(full.map(s => s.assignment_id))]));
+        const metrics = await q(sb.from('submission_metrics').select('*').in('submission_id', subs.map(s => s.id)));
+        const items = full.map(s => {
+          const sub = subs.filter(x => x.stage_id === s.id).sort((a, b) => b.version - a.version)[0];
+          const a = asg.find(a => a.id === s.assignment_id);
+          const tmp = document.createElement('div'); tmp.innerHTML = clean(sub.body);
+          return { submission_id: sub.id, student: name(a.student_id), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
+            task: s.task, criteria: s.criteria, version: sub.version, is_late: sub.is_late, paste_ratio: metrics.find(m => m.submission_id === sub.id)?.paste_ratio,
+            answer_text: tmp.innerText, case_keys: keys.find(k => k.assignment_id === s.assignment_id)?.content };
+        });
+        download(`tasleemat-${sec.title}-${new Date().toISOString().slice(0, 10)}.json`, {
+          instructions: 'راجع كل تسليم على معايير مرحلته وفخاخ القضية، وأعد مصفوفة JSON بالصيغة: [{"submission_id":"...","decision":"approved|approved_with_notes|returned","score":0-100,"feedback":"..."}]',
+          items });
+      } catch (e) { fail(e); }
+    };
+    document.getElementById('cl-import').onclick = async () => {
+      let arr; try { const raw = document.getElementById('cl-json').value.trim(); arr = JSON.parse(raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1)); } catch (_) { return toast('النص ليس بالصيغة المطلوبة.'); }
+      try {
+        const rows = arr.filter(r => r.submission_id).map(r => ({ submission_id: r.submission_id, source: 'claude_draft', decision: DECISION_LABEL[r.decision] ? r.decision : null, score: r.score ?? null, feedback: r.feedback || '' }));
+        await q(sb.from('reviews').insert(rows));
+        toast(`استُورد ${rows.length} من المسودات.`); location.hash = `#/section/${id}/queue`;
+      } catch (e) { fail(e); }
+    };
+  }
+}
+
+// إرسال رابط الدخول لطالب: عميل منفصل لا يمسّ جلسة المدرّس
+const inviteClient = supabase.createClient(window.APP_CONFIG.url, window.APP_CONFIG.key, { auth: { flowType: 'implicit', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'invite-sender' } });
+async function sendInvite(email, full_name = '') {
+  const { error } = await inviteClient.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true, data: { full_name } } });
+  if (error) throw error;
+}
+
+async function assignCase(sectionId, studentId, t, role, seq, start) {
+  const c = t.content || {};
+  const a = await q(sb.from('case_assignments').insert({ section_id: sectionId, student_id: studentId, template_id: t.id, role, title: c.title || t.title, sequence: seq, student_content: c.student_content || {} }).select().single());
+  await q(sb.from('case_assignment_keys').insert({ assignment_id: a.id, content: c.keys || {} }));
+  let due = new Date(start);
+  const rows = (c.stages || []).map((s, i) => {
+    due = new Date(due.getTime() + (Number(s.days) || 3) * 864e5);
+    due.setHours(23, 59, 0, 0);
+    return { assignment_id: a.id, stage_no: s.no || i + 1, title: s.title || '', task: s.task || '', criteria: s.criteria || [], weight: s.weight || 0,
+      documents: s.documents || [], due_at: due.toISOString(), status: i === 0 ? 'open' : 'locked', opened_at: i === 0 ? new Date().toISOString() : null };
+  });
+  if (rows.length) await q(sb.from('stages').insert(rows));
+}
+
+async function staffAssignment(id) {
+  const a = await q(sb.from('case_assignments').select('*,profiles(full_name,email),sections(title)').eq('id', id).single());
+  const stages = await q(sb.from('stages').select('*').eq('assignment_id', id).order('stage_no'));
+  const keys = await q(sb.from('case_assignment_keys').select('content').eq('assignment_id', id).maybeSingle());
+  const subs = stages.length ? await q(sb.from('submissions').select('*').in('stage_id', stages.map(s => s.id)).order('version')) : [];
+  const metrics = subs.length ? await q(sb.from('submission_metrics').select('*').in('submission_id', subs.map(s => s.id))) : [];
+  const revs = subs.length ? await q(sb.from('reviews').select('*').in('submission_id', subs.map(s => s.id)).order('created_at')) : [];
+  const total = stages.reduce((n, s) => n + Number(s.weight || 0), 0);
+
+  const html = stages.map(s => {
+    const ss = subs.filter(x => x.stage_id === s.id);
+    const last = ss[ss.length - 1];
+    const m = last && metrics.find(m => m.submission_id === last.id);
+    const draft = last && revs.filter(r => r.submission_id === last.id && !r.released).pop();
+    const done = last && revs.find(r => r.submission_id === last.id && r.released);
+    return `<div class="card">
+      <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status, STAFF_STATUS_LABEL)}</div>
+      <div class="grid" style="margin-top:6px">
+        <div><label>الموعد النهائي</label><input type="datetime-local" data-due="${s.id}" value="${s.due_at ? new Date(new Date(s.due_at) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ''}"></div>
+        <div><label>الوزن من الدرجة</label><input type="number" data-weight="${s.id}" value="${s.weight}"></div>
+        <div><label>الحالة</label><select data-status="${s.id}">${Object.keys(STAFF_STATUS_LABEL).map(k => `<option value="${k}" ${k === s.status ? 'selected' : ''}>${STAFF_STATUS_LABEL[k]}</option>`).join('')}</select></div>
+      </div>
+      <details style="margin-top:8px"><summary>المهمة والمعايير والمستندات</summary>
+        <label>المهمة</label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
+        <label>المعايير (كل معيار في سطر)</label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
+        <div class="row" style="margin-top:8px"><button class="btn ghost" data-savestage="${s.id}">حفظ تعديل المرحلة</button></div>
+        <h3>إضافة حدث طارئ أو طلب إلى هذه المرحلة</h3>
+        <input data-evt-title="${s.id}" placeholder="عنوان المستند، مثل: طلب ردّ المحكّم">
+        <textarea data-evt-body="${s.id}" placeholder="نص المستند كما يصل إلى الطالب"></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn ghost" data-addevt="${s.id}">إضافة إلى مستندات المرحلة</button></div>
+      </details>
+      ${ss.length ? `<h3>التسليم${ss.length > 1 ? 'ات' : ''}</h3>` + ss.map(x => {
+        const mm = metrics.find(m => m.submission_id === x.id);
+        return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong></summary><div class="rendered">${clean(x.body)}</div></details>`;
+      }).join('') : '<p class="muted small">لم يسلّم بعد.</p>'}
+      ${last && !done ? `<div class="card" style="background:#fafbfc">
+        <h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
+        <div class="grid"><div><label>القرار</label><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div><label>الدرجة من 100</label><input type="number" min="0" max="100" data-score="${last.id}" value="${draft?.score ?? ''}"></div></div>
+        <label>الملاحظات للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
+        <div class="row" style="margin-top:8px"><button class="btn" data-release="${last.id}" data-draft="${draft?.id || ''}">اعتماد وإرسال للطالب</button></div></div>` : ''}
+      ${done ? `<div class="feedback ${done.decision === 'returned' ? 'returned' : ''}"><strong>${esc(DECISION_LABEL[done.decision])}</strong>${done.score != null ? ' · ' + done.score : ''} · ${dual(done.released_at, true)}<div style="white-space:pre-wrap">${esc(done.feedback || '')}</div></div>` : ''}
+    </div>`;
+  }).join('');
+
+  const k = keys?.content || {};
+  $app.innerHTML = `<p class="small"><a href="#/section/${a.section_id}/matrix">← ${esc(a.sections?.title)}</a></p>
+    <h1>${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · مجموع الأوزان: ${total}</p>
+    <details class="card"><summary>مفاتيح القضية (لك وحدك): الفخاخ والحكم المرجعي</summary>
+      ${(k.traps || []).length ? `<table><tr><th>المرحلة</th><th>الفخ</th><th>وجه الصواب</th><th>السند</th></tr>${k.traps.map(t => `<tr><td>${esc(t.stage)}</td><td>${esc(t.trap)}</td><td>${esc(t.answer)}</td><td>${esc(t.basis)}</td></tr>`).join('')}</table>` : ''}
+      ${k.reference_html ? `<h3>الحكم المرجعي</h3>${clean(k.reference_html)}` : ''}</details>
+    ${html}`;
+
+  const upd = async (sid, patch) => { try { await q(sb.from('stages').update(patch).eq('id', sid)); toast('حُفظ.'); } catch (e) { fail(e); } };
+  $app.querySelectorAll('[data-due]').forEach(i => i.onchange = () => upd(i.dataset.due, { due_at: i.value ? new Date(i.value).toISOString() : null }));
+  $app.querySelectorAll('[data-weight]').forEach(i => i.onchange = () => upd(i.dataset.weight, { weight: Number(i.value || 0) }));
+  $app.querySelectorAll('[data-status]').forEach(i => i.onchange = () => upd(i.dataset.status, { status: i.value, ...(i.value === 'open' ? { opened_at: new Date().toISOString() } : {}) }));
+  $app.querySelectorAll('[data-savestage]').forEach(b => b.onclick = () => {
+    const sid = b.dataset.savestage;
+    upd(sid, { task: $app.querySelector(`[data-task="${sid}"]`).value, criteria: $app.querySelector(`[data-crit="${sid}"]`).value.split('\n').map(x => x.trim()).filter(Boolean) });
+  });
+  $app.querySelectorAll('[data-addevt]').forEach(b => b.onclick = async () => {
+    const sid = b.dataset.addevt, s = stages.find(s => s.id === sid);
+    const title = $app.querySelector(`[data-evt-title="${sid}"]`).value.trim(), body = $app.querySelector(`[data-evt-body="${sid}"]`).value.trim();
+    if (!title || !body) return toast('اكتب عنوان المستند ونصه.');
+    const docs = [...(s.documents || []), { title, body_html: esc(body).replace(/\n/g, '<br>'), injected_at: new Date().toISOString() }];
+    await upd(sid, { documents: docs }); staffAssignment(id);
+  });
+  $app.querySelectorAll('[data-release]').forEach(b => b.onclick = async () => {
+    const subId = b.dataset.release;
+    const decision = $app.querySelector(`[data-dec="${subId}"]`).value;
+    const scoreV = $app.querySelector(`[data-score="${subId}"]`).value;
+    const feedback = $app.querySelector(`[data-fb="${subId}"]`).value;
+    if (!decision) return toast('اختر القرار.');
+    if (!await ask(`<h3>اعتماد القرار: ${esc(DECISION_LABEL[decision])}</h3><p>سيرى الطالب القرار والملاحظات${decision !== 'returned' ? '، وتُفتح له المرحلة التالية' : '، ويُطلب منه نسخة معدّلة'}.</p>`, 'اعتماد')) return;
+    try {
+      const row = { submission_id: subId, decision, score: scoreV === '' ? null : Number(scoreV), feedback, source: 'instructor' };
+      let rid = b.dataset.draft;
+      if (rid) await q(sb.from('reviews').update(row).eq('id', rid));
+      else rid = (await q(sb.from('reviews').insert(row).select().single())).id;
+      await q(sb.rpc('release_review', { p_review: rid }));
+      toast('أُرسل القرار للطالب.'); staffAssignment(id);
+    } catch (e) { fail(e); }
+  });
+}
+
+async function exportGrades(id, members, asg, stages) {
+  const subs = stages.length ? await q(sb.from('submissions').select('id,stage_id').in('stage_id', stages.map(s => s.id))) : [];
+  const revs = subs.length ? await q(sb.from('reviews').select('submission_id,score,released').in('submission_id', subs.map(s => s.id)).eq('released', true)) : [];
+  const rows = [['الطالب', 'البريد', 'القضية', 'الدور', 'المرحلة', 'الوزن', 'الدرجة من 100', 'الدرجة الموزونة']];
+  for (const m of members) for (const a of asg.filter(a => a.student_id === m.student_id)) for (const s of stages.filter(s => s.assignment_id === a.id)) {
+    const sIds = subs.filter(x => x.stage_id === s.id).map(x => x.id);
+    const r = revs.filter(r => sIds.includes(r.submission_id)).pop();
+    const w = Number(s.weight || 0);
+    rows.push([m.profiles?.full_name, m.profiles?.email, a.title, ROLE_LABEL[a.role], s.stage_no, w, r?.score ?? '', r?.score != null ? (r.score * w / 100).toFixed(2) : '']);
+  }
+  const csv = '\ufeff' + rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'darajat.csv'; a.click();
+}
+
+// ================================================================ بنك القضايا
+async function bankPage(editId) {
+  const temps = await q(sb.from('case_templates').select('id,title,bank,owner_id,updated_at,content').order('created_at'));
+  const cur = editId && editId !== 'new' ? temps.find(t => t.id === editId) : null;
+  const BANK = { private: 'خاص بي', pending: 'بانتظار اعتماد المشرف', public: 'البنك العام' };
+  $app.innerHTML = `<h1>بنك القضايا</h1>
+    <div class="card" style="padding:0"><table><tr><th>القضية</th><th>البنك</th><th>آخر تعديل</th><th></th></tr>
+      ${temps.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(BANK[t.bank])}</td><td>${dual(t.updated_at)}</td><td><a href="#/bank/${t.id}">فتح</a>
+        ${t.owner_id === ME.id && t.bank === 'private' ? ` · <a href="javascript:void 0" data-propose="${t.id}">رفعها للبنك العام</a>` : ''}
+        ${ME.role === 'supervisor' && t.bank === 'pending' ? ` · <a href="javascript:void 0" data-approve="${t.id}">اعتمادها</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">لا قضايا بعد.</td></tr>'}</table></div>
+    <div class="card"><h2 style="margin-top:0">${cur ? 'تعديل: ' + esc(cur.title) : 'إضافة قضية'}</h2>
+      <p class="small muted">تُدخل القضية بصيغة ملف القضية الموحّد الذي يعدّه Claude، فالصقه هنا كما هو.</p>
+      <label>العنوان</label><input id="b-title" value="${esc(cur?.title || '')}">
+      <label>ملف القضية</label><textarea id="b-json" dir="ltr" style="min-height:260px;font-family:monospace;font-size:12px">${esc(cur ? JSON.stringify(cur.content, null, 2) : '')}</textarea>
+      <div class="row" style="margin-top:10px"><button class="btn" id="b-save">${cur ? 'حفظ التعديل' : 'إضافة إلى بنكي'}</button>${cur ? '<a href="#/bank">قضية جديدة</a>' : ''}</div></div>`;
+  document.getElementById('b-save').onclick = async () => {
+    let content; try { content = JSON.parse(document.getElementById('b-json').value); } catch (_) { return toast('ملف القضية ليس بالصيغة الصحيحة.'); }
+    const title = document.getElementById('b-title').value.trim() || content.title;
+    if (!title) return toast('اكتب عنوان القضية.');
+    try {
+      if (cur) await q(sb.from('case_templates').update({ title, content, updated_at: new Date().toISOString() }).eq('id', cur.id));
+      else await q(sb.from('case_templates').insert({ title, content, owner_id: ME.id }));
+      toast('حُفظت القضية.'); location.hash = '#/bank'; bankPage();
+    } catch (e) { fail(e); }
+  };
+  $app.querySelectorAll('[data-propose]').forEach(a => a.onclick = async () => { try { await q(sb.from('case_templates').update({ bank: 'pending' }).eq('id', a.dataset.propose)); bankPage(); } catch (e) { fail(e); } });
+  $app.querySelectorAll('[data-approve]').forEach(a => a.onclick = async () => { try { await q(sb.from('case_templates').update({ bank: 'public' }).eq('id', a.dataset.approve)); bankPage(); } catch (e) { fail(e); } });
+}
+
+// ================================================================ المشرف
+async function adminPage() {
+  const staff = await q(sb.from('profiles').select('*').in('role', ['instructor', 'supervisor']).order('created_at'));
+  const invites = await q(sb.from('staff_invites').select('*').order('created_at'));
+  const secs = await q(sb.from('sections').select('*,profiles!sections_instructor_id_fkey(full_name,email)').order('starts_on', { ascending: false }));
+  const students = await q(sb.from('profiles').select('id', { count: 'exact', head: false }).eq('role', 'student'));
+  const today = new Date().toISOString().slice(0, 10);
+  $app.innerHTML = `<h1>لوحة المشرف</h1>
+    <div class="kpi"><div class="card"><span class="muted small">المدرّسون</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
+      <div class="card"><span class="muted small">الفصول القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
+      <div class="card"><span class="muted small">الطلاب</span><b>${students.length}</b></div></div>
+    <h2>المدرّسون</h2>
+    <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>
+      ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td></tr>`).join('')}
+      ${invites.filter(i => !i.claimed_at).map(i => `<tr><td>${esc(i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td><td><span class="badge b-submitted">دُعي ولم يدخل بعد</span></td></tr>`).join('')}</table></div>
+    <div class="card"><h3 style="margin-top:0">دعوة مدرّس</h3><div class="grid"><div><label>الاسم</label><input id="i-name"></div><div><label>البريد</label><input id="i-email" type="email" dir="ltr"></div>
+      <div><label>الدور</label><select id="i-role"><option value="instructor">مدرّس</option><option value="supervisor">مشرف</option></select></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="i-send">إرسال الدعوة</button></div></div>
+    <h2>الفصول</h2>
+    <div class="card" style="padding:0"><table><tr><th>الفصل</th><th>المدرّس</th><th>المدة</th><th>المدرّس المشارك</th><th></th></tr>
+      ${secs.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.profiles?.full_name || s.profiles?.email || '')}</td><td class="small">${dual(s.starts_on)} — ${dual(s.ends_on)}</td>
+        <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
+        <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا فصول.</td></tr>'}</table></div>
+    <h2>سجل العمليات</h2><div class="card" id="audit"><span class="muted small">جارٍ التحميل…</span></div>`;
+  document.getElementById('i-send').onclick = async () => {
+    const email = document.getElementById('i-email').value.trim().toLowerCase(), full_name = document.getElementById('i-name').value.trim(), role = document.getElementById('i-role').value;
+    if (!email) return;
+    try { await q(sb.from('staff_invites').upsert({ email, full_name, role })); await sendInvite(email, full_name); toast('أُرسلت الدعوة.'); adminPage(); } catch (e) { fail(e); }
+  };
+  $app.querySelectorAll('[data-co]').forEach(s => s.onchange = async () => { try { await q(sb.from('sections').update({ co_instructor_id: s.value || null }).eq('id', s.dataset.co)); toast('حُفظ.'); } catch (e) { fail(e); } });
+  const log = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(30));
+  const ACT = { submit: 'تسليم', release_review: 'اعتماد قرار' };
+  document.getElementById('audit').innerHTML = log.length ? `<table><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr>${log.map(l => `<tr><td class="small">${dual(l.at, true)}</td><td>${esc(ACT[l.action] || l.action)}</td><td class="small" dir="ltr">${esc(JSON.stringify(l.details || {}))}</td></tr>`).join('')}</table>` : '<span class="muted small">لا عمليات بعد.</span>';
+}
+
+// ---------------------------------------------------------------- التشغيل
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return renderLogin();
+  try { await loadMe(); } catch (e) { fail(e); return renderLogin('تعذّر تحميل حسابك.'); }
+  if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
+  route();
+}
+sb.auth.onAuthStateChange((ev) => {
+  if (ev === 'SIGNED_OUT') { ME = null; renderLogin(); }
+  if (ev === 'SIGNED_IN' && !ME) boot();
+});
+boot();
