@@ -120,7 +120,7 @@ function renderRegister() {
     '<label>البريد الإلكتروني</label><input id="r-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
     '<label>كلمة المرور (8 أحرف على الأقل)</label><input id="r-pw1" type="password" dir="ltr" autocomplete="new-password">' +
     '<label>أعد كتابة كلمة المرور</label><input id="r-pw2" type="password" dir="ltr" autocomplete="new-password">' +
-    '<label>رمز الفصل (يعطيك إياه المدرّس)</label><input id="r-code" dir="ltr" style="text-transform:uppercase;letter-spacing:3px" maxlength="10">' +
+    '<label>رمز الفصل</label><input id="r-code" dir="ltr" style="text-transform:uppercase;letter-spacing:3px" maxlength="10">' +
     '<div class="row" style="margin-top:14px"><button class="btn" id="r-go">تسجيل</button><button class="btn ghost" id="r-back">لديّ حساب</button></div>' +
     '<p class="small muted" id="msg"></p></div>';
   const $msg = document.getElementById('msg');
@@ -490,9 +490,9 @@ async function sectionPage(id, tab) {
       h += resets.map(r => '<tr><td>' + esc(name(r.student_id)) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-reset-ok="' + r.id + '">إرسال رابط كلمة مرور جديدة</button><button class="btn ghost" data-reset-no="' + r.id + '">رفض</button></div></td></tr>').join('');
       h += '</table></div>';
     }
-    h += '<h2>طلاب الفصل (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : '') + '</tr>';
+    h += '<h2>طلاب الفصل (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : '') + '<th></th></tr>';
     h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
-      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '</tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
+      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الفصل</button></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
     h += '</table></div>';
     $app.innerHTML = h;
     document.getElementById('j-toggle').onclick = async () => { try { await q(sb.from('sections').update({ join_open: !sec.join_open }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
@@ -511,6 +511,10 @@ async function sectionPage(id, tab) {
       } catch (e) { fail(e); }
     });
     $app.querySelectorAll('[data-reset-no]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_reset', { p_request: b.dataset.resetNo, p_sent: false })); sectionPage(id, 'students'); } catch (e) { fail(e); } });
+    $app.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
+      if (!await ask('<h3>إزالة الطالب من الفصل</h3><p>لن يرى الطالب قضايا هذا الفصل بعد الإزالة، وتبقى أعماله محفوظة. ويستطيع أن يطلب الانضمام من جديد برمز الفصل.</p>', 'إزالة', true)) return;
+      try { await q(sb.rpc('remove_member', { p_section: id, p_student: b.dataset.remove })); toast('أُزيل الطالب من الفصل.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
+    });
     $app.querySelectorAll('[data-reopen]').forEach(inp => inp.onchange = async () => {
       try { await q(sb.from('section_members').update({ reopened_until: inp.value || null }).eq('section_id', id).eq('student_id', inp.dataset.reopen)); toast('حُفظ.'); } catch (e) { fail(e); }
     });
