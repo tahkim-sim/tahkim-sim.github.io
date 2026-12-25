@@ -370,6 +370,7 @@ async function sectionPage(id, tab) {
 
   if (tab === 'students') {
     const inv = await q(sb.from('section_invites').select('*').eq('section_id', id).order('created_at'));
+    const signed = {}; (await q(sb.rpc('section_invite_status', { sid: id }))).forEach(r => { if (r.signed_in_at) signed[r.email.toLowerCase()] = r.signed_in_at; });
     $app.innerHTML = head + `
       <div class="card"><h2 style="margin-top:0">دعوة الطلاب</h2>
         <p class="small muted">يصل كل طالب رابط دخول إلى بريده، فيدخل إلى الفصل مباشرة.</p>
@@ -380,9 +381,9 @@ async function sectionPage(id, tab) {
         ${inv.map(i => {
           const m = members.find(m => (m.profiles?.email || '').toLowerCase() === i.email.toLowerCase());
           return `<tr><td>${esc(m?.profiles?.full_name || i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td>
-            <td>${i.claimed_at ? '<span class="badge b-approved">دخل الفصل</span>' : '<span class="badge b-submitted">لم يدخل بعد</span>'}</td>
+            <td>${signed[i.email.toLowerCase()] ? `<span class="badge b-approved">مسجّل</span> <span class="small muted">${dual(signed[i.email.toLowerCase()])}</span>` : '<span class="badge b-submitted">دعوة مرسلة</span>'}</td>
             ${ME.role === 'supervisor' ? `<td>${m ? `<input type="date" data-reopen="${m.student_id}" value="${m.reopened_until || ''}" style="max-width:170px">` : ''}</td>` : ''}
-            <td>${i.claimed_at ? '' : `<button class="btn ghost" data-resend="${esc(i.email)}">إعادة الإرسال</button>`}</td></tr>`;
+            <td>${signed[i.email.toLowerCase()] ? '' : `<button class="btn ghost" data-resend="${esc(i.email)}">إعادة الإرسال</button>`}</td></tr>`;
         }).join('') || '<tr><td colspan="5" class="muted">لا دعوات بعد.</td></tr>'}</table></div>`;
     const addRow = () => { const d = document.createElement('div'); d.className = 'grid inv-row'; d.innerHTML = '<div><label>اسم الطالب</label><input class="inv-name"></div><div><label>البريد الإلكتروني</label><input class="inv-email" type="email" dir="ltr" placeholder="name@example.com"></div>'; document.getElementById('inv-rows').appendChild(d); };
     addRow(); document.getElementById('inv-add').onclick = addRow;
