@@ -372,9 +372,10 @@ async function sectionPage(id, tab) {
     const inv = await q(sb.from('section_invites').select('*').eq('section_id', id).order('created_at'));
     $app.innerHTML = head + `
       <div class="card"><h2 style="margin-top:0">دعوة الطلاب</h2>
-        <p class="small muted">اكتب كل طالب في سطر: الاسم، ثم فاصلة، ثم البريد. يصل كل طالب رابط دخول إلى بريده، فيدخل إلى الفصل مباشرة.</p>
-        <textarea id="inv-list" placeholder="محمد العتيبي, m.otaibi@example.com&#10;سالم الحربي, salem@example.com"></textarea>
-        <div class="row" style="margin-top:10px"><button class="btn" id="inv-send">إرسال الدعوات</button><span class="small muted" id="inv-msg"></span></div></div>
+        <p class="small muted">يصل كل طالب رابط دخول إلى بريده، فيدخل إلى الفصل مباشرة.</p>
+        <div id="inv-rows"></div>
+        <div class="row" style="margin-top:10px"><button class="btn ghost" id="inv-add">+ طالب آخر</button><button class="btn" id="inv-send">إرسال الدعوات</button><span class="small muted" id="inv-msg"></span></div>
+        <details style="margin-top:12px"><summary class="small">أو الصق قائمة كاملة: اسم ثم بريد في كل سطر</summary><textarea id="inv-list" placeholder="محمد العتيبي, m.otaibi@example.com"></textarea></details></div>
       <div class="card" style="padding:0"><table><tr><th>الطالب</th><th>البريد</th><th>الحالة</th>${ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : ''}<th></th></tr>
         ${inv.map(i => {
           const m = members.find(m => (m.profiles?.email || '').toLowerCase() === i.email.toLowerCase());
@@ -383,10 +384,13 @@ async function sectionPage(id, tab) {
             ${ME.role === 'supervisor' ? `<td>${m ? `<input type="date" data-reopen="${m.student_id}" value="${m.reopened_until || ''}" style="max-width:170px">` : ''}</td>` : ''}
             <td>${i.claimed_at ? '' : `<button class="btn ghost" data-resend="${esc(i.email)}">إعادة الإرسال</button>`}</td></tr>`;
         }).join('') || '<tr><td colspan="5" class="muted">لا دعوات بعد.</td></tr>'}</table></div>`;
+    const addRow = () => { const d = document.createElement('div'); d.className = 'grid inv-row'; d.innerHTML = '<div><label>اسم الطالب</label><input class="inv-name"></div><div><label>البريد الإلكتروني</label><input class="inv-email" type="email" dir="ltr" placeholder="name@example.com"></div>'; document.getElementById('inv-rows').appendChild(d); };
+    addRow(); document.getElementById('inv-add').onclick = addRow;
     document.getElementById('inv-send').onclick = async () => {
       const lines = document.getElementById('inv-list').value.split('\n').map(l => l.trim()).filter(Boolean);
-      const people = lines.map(l => { const p = l.split(/[,،\t]/).map(x => x.trim()); const email = p.find(x => x.includes('@')); const nm = p.filter(x => x !== email).join(' '); return { email, full_name: nm }; }).filter(p => p.email);
-      if (!people.length) return toast('لم أجد بريداً صحيحاً في القائمة.');
+      const fromRows = [...$app.querySelectorAll('.inv-row')].map(r => ({ full_name: r.querySelector('.inv-name').value.trim(), email: r.querySelector('.inv-email').value.trim() })).filter(p => p.email.includes('@'));
+      const people = fromRows.concat(lines.map(l => { const p = l.split(/[,،\t]/).map(x => x.trim()); const email = p.find(x => x.includes('@')); const nm = p.filter(x => x !== email).join(' '); return { email, full_name: nm }; }).filter(p => p.email));
+      if (!people.length) return toast('اكتب بريد طالب واحد على الأقل.');
       const msg = document.getElementById('inv-msg');
       let ok = 0, failed = [];
       for (const p of people) {
