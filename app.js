@@ -61,6 +61,7 @@ function download(name, obj) {
   const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
 }
+const normEmail = v => String(v || '').toLowerCase().replace(/[^a-z0-9@._+\-]/g, '');
 const isStaff = () => ME && (ME.role === 'instructor' || ME.role === 'supervisor');
 
 // ---------------------------------------------------------------- الدخول
@@ -76,7 +77,7 @@ function renderLogin(msg = '') {
     <p class="small muted" id="msg">${esc(msg)}</p>
   </div>`;
   const go = async () => {
-    const email = document.getElementById('email').value.trim();
+    const email = normEmail(document.getElementById('email').value);
     if (!email) return;
     const b = document.getElementById('send'); b.disabled = true;
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } });
@@ -104,7 +105,7 @@ function renderNav() {
   if (ME.role === 'supervisor') html += link('#/admin', 'لوحة المشرف');
   html += `<span class="who">${esc(ME.full_name || ME.email)} · ${USER_ROLE_LABEL[ME.role]}</span><button id="logout">خروج</button>`;
   $nav.innerHTML = html;
-  document.getElementById('logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; };
+  document.getElementById('logout').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); location.hash = '#/'; };
 }
 
 // ---------------------------------------------------------------- الموجّه
@@ -389,8 +390,8 @@ async function sectionPage(id, tab) {
     addRow(); document.getElementById('inv-add').onclick = addRow;
     document.getElementById('inv-send').onclick = async () => {
       const lines = document.getElementById('inv-list').value.split('\n').map(l => l.trim()).filter(Boolean);
-      const fromRows = [...$app.querySelectorAll('.inv-row')].map(r => ({ full_name: r.querySelector('.inv-name').value.trim(), email: r.querySelector('.inv-email').value.trim() })).filter(p => p.email.includes('@'));
-      const people = fromRows.concat(lines.map(l => { const p = l.split(/[,،\t]/).map(x => x.trim()); const email = p.find(x => x.includes('@')); const nm = p.filter(x => x !== email).join(' '); return { email, full_name: nm }; }).filter(p => p.email));
+      const fromRows = [...$app.querySelectorAll('.inv-row')].map(r => ({ full_name: r.querySelector('.inv-name').value.trim(), email: normEmail(r.querySelector('.inv-email').value) })).filter(p => p.email.includes('@'));
+      const people = fromRows.concat(lines.map(l => { const p = l.split(/[,،\t]/).map(x => x.trim()); const email = normEmail(p.find(x => x.includes('@'))); const nm = p.filter(x => x !== email).join(' '); return { email, full_name: nm }; }).filter(p => p.email));
       if (!people.length) return toast('اكتب بريد طالب واحد على الأقل.');
       const msg = document.getElementById('inv-msg');
       let ok = 0, failed = [];
@@ -502,6 +503,7 @@ async function sectionPage(id, tab) {
 // إرسال رابط الدخول لطالب: عميل منفصل لا يمسّ جلسة المدرّس
 const inviteClient = supabase.createClient(window.APP_CONFIG.url, window.APP_CONFIG.key, { auth: { flowType: 'implicit', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'invite-sender' } });
 async function sendInvite(email, full_name = '') {
+  email = normEmail(email);
   const { error } = await inviteClient.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true, data: { full_name } } });
   if (error) throw error;
 }
@@ -674,7 +676,7 @@ async function adminPage() {
         <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا فصول.</td></tr>'}</table></div>
     <h2>سجل العمليات</h2><div class="card" id="audit"><span class="muted small">جارٍ التحميل…</span></div>`;
   document.getElementById('i-send').onclick = async () => {
-    const email = document.getElementById('i-email').value.trim().toLowerCase(), full_name = document.getElementById('i-name').value.trim(), role = document.getElementById('i-role').value;
+    const email = normEmail(document.getElementById('i-email').value), full_name = document.getElementById('i-name').value.trim(), role = document.getElementById('i-role').value;
     if (!email) return;
     try { await q(sb.from('staff_invites').upsert({ email, full_name, role })); await sendInvite(email, full_name); toast('أُرسلت الدعوة.'); adminPage(); } catch (e) { fail(e); }
   };
