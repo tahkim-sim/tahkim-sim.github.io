@@ -741,8 +741,13 @@ async function staffAssignment(id) {
         <div><label>الوزن من الدرجة</label><input type="number" data-weight="${s.id}" value="${s.weight}"></div>
         <div><label>الحالة</label><select data-status="${s.id}">${Object.keys(STAFF_STATUS_LABEL).map(k => `<option value="${k}" ${k === s.status ? 'selected' : ''}>${STAFF_STATUS_LABEL[k]}</option>`).join('')}</select></div>
       </div>
-      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير المدرّس التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}
-      <details style="margin-top:8px"><summary>المهمة والمعايير والمستندات</summary>
+      <div class="student-view">
+        <h3>المطلوب من الطالب <span class="vis-chip">يراه الطالب</span></h3><div>${clean(s.task)}</div>
+        ${(s.criteria || []).length ? `<h3>معايير الإجازة <span class="vis-chip">يراها الطالب</span></h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+        ${(s.documents || []).length ? `<h3>مستندات المرحلة <span class="vis-chip">يراها الطالب</span></h3>${s.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}
+      </div>
+      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير المدرّس التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>فخاخ هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
+      <details style="margin-top:8px"><summary>تعديل المهمة والمعايير وإضافة حدث طارئ</summary>
         <label>المهمة <span class="vis-chip">يراها الطالب</span></label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
         <label>معايير الإجازة (كل معيار في سطر) <span class="vis-chip">يراها الطالب</span></label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
         <div class="staff-only"><span class="so-chip">يظهر لك فقط</span><label>معايير المدرّس التفصيلية (كل معيار في سطر)</label><textarea data-scrit="${s.stage_no}">${esc(((k.stage_criteria || {})[s.stage_no] || []).join('\n'))}</textarea></div>
@@ -768,6 +773,9 @@ async function staffAssignment(id) {
 
   $app.innerHTML = `<p class="small"><a href="#/section/${a.section_id}/matrix">← ${esc(a.sections?.title)}</a></p>
     <h1>${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · مجموع الأوزان: ${total}</p>
+    <details class="card"><summary>ملف القضية كما يراه الطالب: الوقائع والمستندات <span class="vis-chip">يراه الطالب</span></summary>
+      ${a.student_content?.facts_html ? `<h3>الوقائع</h3>${clean(a.student_content.facts_html)}` : ''}
+      ${(a.student_content?.documents || []).length ? `<h3>المستندات</h3>${a.student_content.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}</details>
     <details class="card staff-only"><summary><span class="so-chip">يظهر لك فقط</span> مفاتيح القضية: الفخاخ والحكم المرجعي</summary>
       ${(k.traps || []).length ? `<table><tr><th>المرحلة</th><th>الفخ</th><th>وجه الصواب</th><th>السند</th></tr>${k.traps.map(t => `<tr><td>${esc(t.stage)}</td><td>${esc(t.trap)}</td><td>${esc(t.answer)}</td><td>${esc(t.basis)}</td></tr>`).join('')}</table>` : ''}
       ${k.reference_html ? `<h3>الحكم المرجعي</h3>${clean(k.reference_html)}` : ''}</details>
