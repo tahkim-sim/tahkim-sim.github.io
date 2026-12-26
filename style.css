@@ -78,3 +78,17 @@ details summary{cursor:pointer;font-weight:600}
 .so-inline{color:#4b4fb8}
 .vis-chip{display:inline-block;background:var(--accent-soft);color:var(--accent);font-size:11px;border-radius:10px;padding:1px 8px;vertical-align:middle}
 @media print{.top,.foot,button,.toolbar{display:none!important}}
+
+/* نتيجة معايير التقييم */
+.mark-row { padding: 8px 0; border-bottom: 1px solid rgba(0,0,0,.08); }
+.mark-line { display: flex; gap: 10px; align-items: flex-start; margin: 0; color: inherit; font-size: 1rem; cursor: pointer; }
+.mark-line input { width: 20px; height: 20px; flex: none; margin: 3px 0 0; }
+.mark-row textarea { min-height: 64px; margin-top: 6px; }
+.linkish { background: none; border: 0; padding: 4px 30px; color: #3d4db3; font: inherit; font-size: .9rem; cursor: pointer; }
+.marks { list-style: none; padding: 0; margin: 10px 0; }
+.marks li { display: flex; gap: 10px; padding: 5px 0; }
+.marks .mk { font-weight: 700; flex: none; }
+.marks .met .mk { color: #1b6b4a; }
+.marks .unmet .mk { color: #b3261e; }
+.mk-note { white-space: pre-wrap; padding-inline-start: 10px; border-inline-start: 3px solid rgba(0,0,0,.15); margin-top: 3px; }
+[hidden] { display: none !important; }
