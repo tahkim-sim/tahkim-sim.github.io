@@ -492,8 +492,8 @@ async function staffHome() {
 
 async function sectionData(id) {
   const sec = await q(sb.from('sections').select('*').eq('id', id).single());
-  const members = await q(sb.from('section_members').select('student_id,reopened_until,profiles(id,full_name,email,university_id)').eq('section_id', id));
-  const asg = await q(sb.from('case_assignments').select('id,student_id,title,role,sequence,template_id,final_score,max_score').eq('section_id', id).order('sequence'));
+  const members = await q(sb.from('section_members').select('student_id,reopened_until,open_all,profiles(id,full_name,email,university_id)').eq('section_id', id));
+  const asg = await q(sb.from('case_assignments').select('id,student_id,title,role,sequence,template_id,final_score,max_score').eq('section_id', id).eq('hidden', false).order('sequence'));
   const stages = asg.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at').in('assignment_id', asg.map(a => a.id)).order('stage_no')) : [];
   return { sec, members, asg, stages };
 }
@@ -566,6 +566,9 @@ async function sectionPage(id, tab) {
     const reqs = await q(sb.from('join_requests').select('*').eq('section_id', id).order('created_at'));
     const resets = await q(sb.from('password_reset_requests').select('*').eq('section_id', id).eq('status', 'pending').order('created_at'));
     const pending = reqs.filter(r => r.status === 'pending');
+    // القضايا المكتملة من خطة الفصل، لزر «فتح كل القضايا»
+    const allTemps = await q(sb.from('case_templates').select('id,content').order('created_at'));
+    const openPlan = PLAN.map(p => ({ seq: p.seq, role: p.role, template: allTemps.find(t => t.content?.role === p.role && caseReady(t.content))?.id })).filter(p => p.template);
     let h = head;
     h += '<div class="card"><div class="spread"><div><span class="muted small">رمز الفصل</span><div style="font-size:28px;font-weight:700;letter-spacing:6px" dir="ltr">' + esc(sec.join_code) + '</div></div>' +
       '<div class="row">' + (sec.join_open ? '<span class="badge b-approved">التسجيل مفتوح</span>' : '<span class="badge b-locked">التسجيل مغلق</span>') +
@@ -581,7 +584,7 @@ async function sectionPage(id, tab) {
     }
     h += '<h2>طلاب الفصل (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : '') + '<th></th></tr>';
     h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
-      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الفصل</button></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
+      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الفصل</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
     h += '</table></div>';
     $app.innerHTML = h;
     document.getElementById('j-toggle').onclick = async () => { try { await q(sb.from('sections').update({ join_open: !sec.join_open }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
@@ -600,6 +603,14 @@ async function sectionPage(id, tab) {
       } catch (e) { fail(e); }
     });
     $app.querySelectorAll('[data-reset-no]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_reset', { p_request: b.dataset.resetNo, p_sent: false })); sectionPage(id, 'students'); } catch (e) { fail(e); } });
+    $app.querySelectorAll('[data-openall]').forEach(b => b.onclick = async () => {
+      if (!await ask(`<h3>فتح كل القضايا: ${esc(name(b.dataset.openall))}</h3><p>تُفتح له القضايا المكتملة (${openPlan.length} من ${PLAN.length}) بكل مراحلها، دون مواعيد نهائية.</p><p style="color:var(--bad)">المراحل اللاحقة تكشف أجوبة ما قبلها، فلا تفتحها لطالب متدرب إلا لحاجة.</p>`, 'فتح')) return;
+      try { await q(sb.rpc('open_all_cases', { p_section: id, p_student: b.dataset.openall, p_plan: openPlan })); toast('فُتحت القضايا.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
+    });
+    $app.querySelectorAll('[data-closeall]').forEach(b => b.onclick = async () => {
+      if (!await ask(`<h3>إغلاق القضايا: ${esc(name(b.dataset.closeall))}</h3><p>تعود المراحل التي لم يسلّمها إلى حالها ومواعيدها قبل الفتح، وتُحجب عنه القضايا التي أضافها الفتح. ويبقى ما كتبه محفوظاً، ويظهر إن فُتحت له من جديد.</p>`, 'إغلاق')) return;
+      try { await q(sb.rpc('close_all_cases', { p_section: id, p_student: b.dataset.closeall })); toast('أُغلقت القضايا.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
+    });
     $app.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
       if (!await ask('<h3>إزالة الطالب من الفصل</h3><p>لن يرى الطالب قضايا هذا الفصل بعد الإزالة، وتبقى أعماله محفوظة. ويستطيع أن يطلب الانضمام من جديد برمز الفصل.</p>', 'إزالة', true)) return;
       try { await q(sb.rpc('remove_member', { p_section: id, p_student: b.dataset.remove })); toast('أُزيل الطالب من الفصل.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
