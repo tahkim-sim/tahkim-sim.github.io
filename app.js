@@ -27,6 +27,8 @@ const STATUS_LABEL = {
   approved: 'مُجازة', approved_with_notes: 'مُجازة مع ملاحظات', returned: 'مطلوب إعادة'
 };
 const STAFF_STATUS_LABEL = { ...STATUS_LABEL, open: 'لم يسلّم', submitted: 'بانتظار مراجعتك' };
+// نتيجة كل معيار من معايير التقييم: [{ text, met, note }]
+const marksHtml = (marks) => (marks || []).length ? `<ul class="marks">${marks.map(c => `<li class="${c.met ? 'met' : 'unmet'}"><span class="mk">${c.met ? '✓' : '✗'}</span><div>${esc(c.text)} <span class="small muted">(${c.met ? 'متحقق' : 'غير متحقق'})</span>${c.note ? `<div class="mk-note">${esc(c.note)}</div>` : ''}</div></li>`).join('')}</ul>` : '';
 const DECISION_LABEL = { approved: 'إجازة', approved_with_notes: 'إجازة مع ملاحظات', returned: 'إعادة' };
 const USER_ROLE_LABEL = { supervisor: 'مشرف', instructor: 'مدرّس', student: 'طالب' };
 
@@ -305,7 +307,7 @@ async function studentCase(id) {
   const total = await q(sb.rpc('assignment_stage_count', { aid: id }));
   const sids = stages.map(s => s.id);
   const subs = sids.length ? await q(sb.from('submissions').select('id,stage_id,version,body,is_late,submitted_at').in('stage_id', sids).order('version')) : [];
-  const revs = subs.length ? await q(sb.from('reviews').select('submission_id,decision,score,feedback,released_at').in('submission_id', subs.map(s => s.id)).eq('released', true)) : [];
+  const revs = subs.length ? await q(sb.from('reviews').select('submission_id,decision,score,feedback,criteria_marks,released_at').in('submission_id', subs.map(s => s.id)).eq('released', true)) : [];
   const drafts = sids.length ? await q(sb.from('drafts').select('stage_id,body,updated_at').in('stage_id', sids)) : [];
   const inq = await q(sb.from('inquiries').select('*').eq('assignment_id', id).order('created_at', { ascending: false }));
   const sc = a.student_content || {};
@@ -318,7 +320,7 @@ async function studentCase(id) {
       const r = revs.find(r => r.submission_id === x.id);
       return `<details class="doc"><summary>تسليمك — النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? '<span class="badge b-late">متأخر</span>' : ''}</summary>
         <div class="rendered">${clean(x.body)}</div>
-        ${r ? `<div class="feedback ${r.decision === 'returned' ? 'returned' : ''}"><strong>قرار المدرّس: ${esc(DECISION_LABEL[r.decision])}</strong>${r.score != null ? ` · الدرجة: ${r.score}` : ''}<div style="white-space:pre-wrap">${esc(r.feedback || '')}</div></div>` : ''}
+        ${r ? `<div class="feedback ${r.decision === 'returned' ? 'returned' : ''}"><strong>قرار المدرّس: ${esc(DECISION_LABEL[r.decision])}</strong>${r.score != null ? ` · الدرجة: ${r.score}` : ''}${marksHtml(r.criteria_marks)}<div style="white-space:pre-wrap">${esc(r.feedback || '')}</div></div>` : ''}
       </details>`;
     }).join('');
     const canWrite = ['open', 'returned'].includes(s.status);
@@ -329,7 +331,7 @@ async function studentCase(id) {
       ${s.due_at ? `<div class="small muted">الموعد النهائي: ${dual(s.due_at, true)}</div>` : ''}
       ${countdown(s)}
       <h3>المطلوب منك</h3><div>${clean(s.task)}</div>
-      ${(s.criteria || []).length ? `<h3>معايير الإجازة</h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+      ${(s.criteria || []).length ? `<h3>معايير التقييم</h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
       ${(s.documents || []).length ? `<h3>مستندات هذه المرحلة</h3>${docs(s.documents)}` : ''}
       ${subsHtml ? `<h3>تسليماتك</h3>${subsHtml}` : ''}
       ${canWrite ? `<h3>${s.status === 'returned' ? 'النسخة المعدّلة' : 'عملك'}</h3>
@@ -693,14 +695,14 @@ async function sectionPage(id, tab) {
             answer_text: tmp.innerText, case_keys: keys.find(k => k.assignment_id === s.assignment_id)?.content };
         });
         download(`tasleemat-${sec.title}-${new Date().toISOString().slice(0, 10)}.json`, {
-          instructions: 'راجع كل تسليم على معايير مرحلته وفخاخ القضية، وأعد مصفوفة JSON بالصيغة: [{"submission_id":"...","decision":"approved|approved_with_notes|returned","score":0-100,"feedback":"..."}]',
+          instructions: 'راجع كل تسليم على معايير مرحلته وفخاخ القضية، وأعد مصفوفة JSON بالصيغة: [{"submission_id":"...","decision":"approved|approved_with_notes|returned","score":0-100,"criteria_marks":[{"text":"نص المعيار","met":true,"note":"..."}],"feedback":"..."}]، ويكون في criteria_marks عنصر لكل معيار في criteria بالترتيب نفسه',
           items });
       } catch (e) { fail(e); }
     };
     document.getElementById('cl-import').onclick = async () => {
       let arr; try { const raw = document.getElementById('cl-json').value.trim(); arr = JSON.parse(raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1)); } catch (_) { return toast('النص ليس بالصيغة المطلوبة.'); }
       try {
-        const rows = arr.filter(r => r.submission_id).map(r => ({ submission_id: r.submission_id, source: 'claude_draft', decision: DECISION_LABEL[r.decision] ? r.decision : null, score: r.score ?? null, feedback: r.feedback || '' }));
+        const rows = arr.filter(r => r.submission_id).map(r => ({ submission_id: r.submission_id, source: 'claude_draft', decision: DECISION_LABEL[r.decision] ? r.decision : null, score: r.score ?? null, feedback: r.feedback || '', criteria_marks: Array.isArray(r.criteria_marks) ? r.criteria_marks : null }));
         await q(sb.from('reviews').insert(rows));
         toast(`استُورد ${rows.length} من المسودات.`); location.hash = `#/section/${id}/queue`;
       } catch (e) { fail(e); }
@@ -755,13 +757,13 @@ async function staffAssignment(id) {
       </div>
       <div class="student-view">
         <h3>المطلوب من الطالب <span class="vis-chip">يراه الطالب</span></h3><div>${clean(s.task)}</div>
-        ${(s.criteria || []).length ? `<h3>معايير الإجازة <span class="vis-chip">يراها الطالب</span></h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+        ${(s.criteria || []).length ? `<h3>معايير التقييم <span class="vis-chip">يراها الطالب</span></h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
         ${(s.documents || []).length ? `<h3>مستندات المرحلة <span class="vis-chip">يراها الطالب</span></h3>${s.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}
       </div>
       ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير المدرّس التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>فخاخ هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
       <details style="margin-top:8px"><summary>تعديل المهمة والمعايير وإضافة حدث طارئ</summary>
         <label>المهمة <span class="vis-chip">يراها الطالب</span></label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
-        <label>معايير الإجازة (كل معيار في سطر) <span class="vis-chip">يراها الطالب</span></label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
+        <label>معايير التقييم (كل معيار في سطر) <span class="vis-chip">يراها الطالب</span></label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
         <div class="staff-only"><span class="so-chip">يظهر لك فقط</span><label>معايير المدرّس التفصيلية (كل معيار في سطر)</label><textarea data-scrit="${s.stage_no}">${esc(((k.stage_criteria || {})[s.stage_no] || []).join('\n'))}</textarea></div>
         <div class="row" style="margin-top:8px"><button class="btn ghost" data-savestage="${s.id}">حفظ تعديل المرحلة</button></div>
         <h3>إضافة حدث طارئ أو طلب إلى هذه المرحلة</h3>
@@ -777,9 +779,10 @@ async function staffAssignment(id) {
         <span class="so-chip">يظهر لك فقط حتى تعتمده</span><h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
         <div class="grid"><div><label>القرار</label><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div><label>الدرجة من 100</label><input type="number" min="0" max="100" data-score="${last.id}" value="${draft?.score ?? ''}"></div></div>
-        <label>الملاحظات للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
+        ${(s.criteria || []).length ? `<label>معايير التقييم: ضع علامة صح أمام المعيار المتحقق</label><div data-marks="${last.id}">${s.criteria.map((c, i) => { const d = (draft?.criteria_marks || [])[i] || {}; return `<div class="mark-row" data-text="${esc(c)}"><label class="mark-line"><input type="checkbox" ${d.met ? 'checked' : ''}><span>${esc(c)}</span></label><button type="button" class="linkish" data-addnote ${d.note ? 'hidden' : ''}>+ إضافة ملاحظة</button><textarea placeholder="ملاحظة على هذا المعيار، يراها الطالب بعد الاعتماد" ${d.note ? '' : 'hidden'}>${esc(d.note || '')}</textarea></div>`; }).join('')}</div>` : ''}
+        <label>ملاحظات عامة للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
         <div class="row" style="margin-top:8px"><button class="btn" data-release="${last.id}" data-draft="${draft?.id || ''}">اعتماد وإرسال للطالب</button></div></div>` : ''}
-      ${done ? `<div class="feedback ${done.decision === 'returned' ? 'returned' : ''}"><strong>${esc(DECISION_LABEL[done.decision])}</strong>${done.score != null ? ' · ' + done.score : ''} · ${dual(done.released_at, true)}<div style="white-space:pre-wrap">${esc(done.feedback || '')}</div></div>` : ''}
+      ${done ? `<div class="feedback ${done.decision === 'returned' ? 'returned' : ''}"><strong>${esc(DECISION_LABEL[done.decision])}</strong>${done.score != null ? ' · ' + done.score : ''} · ${dual(done.released_at, true)}${marksHtml(done.criteria_marks)}<div style="white-space:pre-wrap">${esc(done.feedback || '')}</div></div>` : ''}
     </div>`;
   }).join('');
 
@@ -814,15 +817,17 @@ async function staffAssignment(id) {
     const docs = [...(s.documents || []), { title, body_html: esc(body).replace(/\n/g, '<br>'), injected_at: new Date().toISOString() }];
     await upd(sid, { documents: docs }); staffAssignment(id);
   });
+  $app.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => { const t = b.nextElementSibling; b.hidden = true; t.hidden = false; t.focus(); });
   $app.querySelectorAll('[data-release]').forEach(b => b.onclick = async () => {
     const subId = b.dataset.release;
     const decision = $app.querySelector(`[data-dec="${subId}"]`).value;
     const scoreV = $app.querySelector(`[data-score="${subId}"]`).value;
     const feedback = $app.querySelector(`[data-fb="${subId}"]`).value;
     if (!decision) return toast('اختر القرار.');
-    if (!await ask(`<h3>اعتماد القرار: ${esc(DECISION_LABEL[decision])}</h3><p>سيرى الطالب القرار والملاحظات${decision !== 'returned' ? '، وتُفتح له المرحلة التالية' : '، ويُطلب منه نسخة معدّلة'}.</p>`, 'اعتماد')) return;
+    const marks = [...$app.querySelectorAll(`[data-marks="${subId}"] .mark-row`)].map(r => ({ text: r.dataset.text, met: r.querySelector('input').checked, note: r.querySelector('textarea').value.trim() }));
+    if (!await ask(`<h3>اعتماد القرار: ${esc(DECISION_LABEL[decision])}</h3>${marks.length ? `<p>المعايير المتحققة: <strong>${marks.filter(m => m.met).length} من ${marks.length}</strong>، وما لم تضع عليه علامة يظهر للطالب «غير متحقق».</p>` : ''}<p>سيرى الطالب القرار والملاحظات${decision !== 'returned' ? '، وتُفتح له المرحلة التالية' : '، ويُطلب منه نسخة معدّلة'}.</p>`, 'اعتماد')) return;
     try {
-      const row = { submission_id: subId, decision, score: scoreV === '' ? null : Number(scoreV), feedback, source: 'instructor' };
+      const row = { submission_id: subId, decision, score: scoreV === '' ? null : Number(scoreV), feedback, criteria_marks: marks.length ? marks : null, source: 'instructor' };
       let rid = b.dataset.draft;
       if (rid) await q(sb.from('reviews').update(row).eq('id', rid));
       else rid = (await q(sb.from('reviews').insert(row).select().single())).id;
