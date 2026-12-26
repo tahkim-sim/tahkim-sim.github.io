@@ -50,6 +50,32 @@ function lateBy(due, at) {
   return h < 24 ? `${h} ساعة` : `${Math.round(h / 24)} يوم`;
 }
 
+// العدّاد التنازلي للمراحل
+function arCount(n, one, two, few, many) { return n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`; }
+function fmtLeft(ms) {
+  const m = Math.floor(ms / 6e4), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mi = m % 60;
+  const D = n => arCount(n, 'يوم واحد', 'يومان', 'أيام', 'يوماً'), H = n => arCount(n, 'ساعة واحدة', 'ساعتان', 'ساعات', 'ساعة'), M = n => arCount(n, 'دقيقة واحدة', 'دقيقتان', 'دقائق', 'دقيقة');
+  if (d > 0) return D(d) + (h ? ' و' + H(h) : '');
+  if (h > 0) return H(h) + (mi ? ' و' + M(mi) : '');
+  return M(Math.max(mi, 1));
+}
+function countdown(s, compact = false) {
+  if (!s || !s.due_at || !['open', 'returned'].includes(s.status)) return '';
+  return `<div class="cd${compact ? ' cd-c' : ''}" data-due="${esc(s.due_at)}" data-from="${esc(s.opened_at || s.created_at || '')}"></div>`;
+}
+function tickCountdowns() {
+  document.querySelectorAll('.cd').forEach(el => {
+    const due = new Date(el.dataset.due), now = new Date(), left = due - now;
+    const from = el.dataset.from ? new Date(el.dataset.from) : new Date(due - 4 * 864e5);
+    const pct = Math.min(100, Math.max(0, (now - from) / (due - from) * 100 || 0));
+    const cls = left <= 0 ? 'cd-late' : left < 864e5 ? 'cd-red' : left < 2 * 864e5 ? 'cd-amber' : 'cd-green';
+    const txt = left <= 0 ? `متأخر منذ ${fmtLeft(-left)}، والتسليم ما زال متاحاً` : `بقي ${fmtLeft(left)}`;
+    el.className = 'cd ' + cls + (el.classList.contains('cd-c') ? ' cd-c' : '');
+    el.innerHTML = el.classList.contains('cd-c') ? `<span class="cd-t">${txt}</span>` : `<div class="cd-t">${txt}</div><div class="cd-bar"><span style="width:${left <= 0 ? 100 : pct}%"></span></div>`;
+  });
+}
+setInterval(tickCountdowns, 30000);
+
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.remove('hidden');
@@ -245,7 +271,7 @@ window.addEventListener('hashchange', route);
 async function studentHome() {
   const asg = await q(sb.from('case_assignments').select('id,title,role,sequence,section_id,sections(title)').eq('student_id', ME.id).order('sequence'));
   const ids = asg.map(a => a.id);
-  const stages = ids.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at').in('assignment_id', ids).order('stage_no')) : [];
+  const stages = ids.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at,opened_at').in('assignment_id', ids).order('stage_no')) : [];
   const reviews = await q(sb.from('reviews').select('feedback,decision,released_at,submissions(stage_id)').eq('released', true).order('released_at', { ascending: false }).limit(1));
   const upcoming = stages.filter(s => ['open', 'returned'].includes(s.status) && s.due_at).sort((a, b) => new Date(a.due_at) - new Date(b.due_at))[0];
 
@@ -261,12 +287,14 @@ async function studentHome() {
       <div class="spread"><strong>${esc(a.title)}</strong>${cur ? badge(cur.status) : ''}</div>
       <div class="muted small">دورك: ${esc(ROLE_LABEL[a.role])} · ${esc(a.sections?.title || '')}</div>
       ${cur ? `<div class="small">المرحلة الحالية: ${esc(cur.title || 'المرحلة ' + cur.stage_no)}${cur.due_at ? ' · الموعد: ' + dual(cur.due_at) : ''}</div>` : ''}
+      ${countdown(cur, true)}
     </a>`;
   }).join('');
 
   $app.innerHTML = `<h1>قضاياي</h1>${top}<h2>القضايا المسندة إليك</h2>
     ${asg.length ? `<div class="grid">${cards}</div>` : '<div class="card muted">لم تُسند إليك قضية بعد.</div>'}`;
   await renderJoinBox();
+  tickCountdowns();
 }
 
 async function studentCase(id) {
@@ -296,7 +324,8 @@ async function studentCase(id) {
     const late = s.due_at && new Date() > new Date(s.due_at);
     return `<div class="card" id="st-${s.id}">
       <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status)}</div>
-      ${s.due_at ? `<div class="small ${late && canWrite ? '' : 'muted'}">الموعد النهائي: ${dual(s.due_at, true)}${late && canWrite ? ` <span class="badge b-late">فات الموعد بـ ${lateBy(s.due_at)}، والتسليم ما زال متاحاً</span>` : ''}</div>` : ''}
+      ${s.due_at ? `<div class="small muted">الموعد النهائي: ${dual(s.due_at, true)}</div>` : ''}
+      ${countdown(s)}
       <h3>المطلوب منك</h3><div>${clean(s.task)}</div>
       ${(s.criteria || []).length ? `<h3>معايير الإجازة</h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
       ${(s.documents || []).length ? `<h3>مستندات هذه المرحلة</h3>${docs(s.documents)}` : ''}
@@ -344,6 +373,7 @@ async function studentCase(id) {
     $app.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t.dataset.tab));
   });
   if (stages.some(s => ['open', 'returned'].includes(s.status))) $app.querySelector('[data-tab="stages"]').click();
+  tickCountdowns();
 
   // المحرر: شريط التنسيق
   $app.querySelectorAll('.toolbar button').forEach(b => b.onmousedown = e => {
@@ -696,6 +726,7 @@ async function staffAssignment(id) {
   const metrics = subs.length ? await q(sb.from('submission_metrics').select('*').in('submission_id', subs.map(s => s.id))) : [];
   const revs = subs.length ? await q(sb.from('reviews').select('*').in('submission_id', subs.map(s => s.id)).order('created_at')) : [];
   const total = stages.reduce((n, s) => n + Number(s.weight || 0), 0);
+  const k = keys?.content || {};
 
   const html = stages.map(s => {
     const ss = subs.filter(x => x.stage_id === s.id);
@@ -710,9 +741,11 @@ async function staffAssignment(id) {
         <div><label>الوزن من الدرجة</label><input type="number" data-weight="${s.id}" value="${s.weight}"></div>
         <div><label>الحالة</label><select data-status="${s.id}">${Object.keys(STAFF_STATUS_LABEL).map(k => `<option value="${k}" ${k === s.status ? 'selected' : ''}>${STAFF_STATUS_LABEL[k]}</option>`).join('')}</select></div>
       </div>
+      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير المدرّس التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}
       <details style="margin-top:8px"><summary>المهمة والمعايير والمستندات</summary>
-        <label>المهمة</label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
-        <label>المعايير (كل معيار في سطر)</label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
+        <label>المهمة <span class="vis-chip">يراها الطالب</span></label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
+        <label>معايير الإجازة (كل معيار في سطر) <span class="vis-chip">يراها الطالب</span></label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
+        <div class="staff-only"><span class="so-chip">يظهر لك فقط</span><label>معايير المدرّس التفصيلية (كل معيار في سطر)</label><textarea data-scrit="${s.stage_no}">${esc(((k.stage_criteria || {})[s.stage_no] || []).join('\n'))}</textarea></div>
         <div class="row" style="margin-top:8px"><button class="btn ghost" data-savestage="${s.id}">حفظ تعديل المرحلة</button></div>
         <h3>إضافة حدث طارئ أو طلب إلى هذه المرحلة</h3>
         <input data-evt-title="${s.id}" placeholder="عنوان المستند، مثل: طلب ردّ المحكّم">
@@ -721,10 +754,10 @@ async function staffAssignment(id) {
       </details>
       ${ss.length ? `<h3>التسليم${ss.length > 1 ? 'ات' : ''}</h3>` + ss.map(x => {
         const mm = metrics.find(m => m.submission_id === x.id);
-        return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong></summary><div class="rendered">${clean(x.body)}</div></details>`;
+        return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · <span class="so-inline">نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong></span></summary><div class="rendered">${clean(x.body)}</div></details>`;
       }).join('') : '<p class="muted small">لم يسلّم بعد.</p>'}
-      ${last && !done ? `<div class="card" style="background:#fafbfc">
-        <h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
+      ${last && !done ? `<div class="card staff-only">
+        <span class="so-chip">يظهر لك فقط حتى تعتمده</span><h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
         <div class="grid"><div><label>القرار</label><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div><label>الدرجة من 100</label><input type="number" min="0" max="100" data-score="${last.id}" value="${draft?.score ?? ''}"></div></div>
         <label>الملاحظات للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
@@ -733,10 +766,9 @@ async function staffAssignment(id) {
     </div>`;
   }).join('');
 
-  const k = keys?.content || {};
   $app.innerHTML = `<p class="small"><a href="#/section/${a.section_id}/matrix">← ${esc(a.sections?.title)}</a></p>
     <h1>${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · مجموع الأوزان: ${total}</p>
-    <details class="card"><summary>مفاتيح القضية (لك وحدك): الفخاخ والحكم المرجعي</summary>
+    <details class="card staff-only"><summary><span class="so-chip">يظهر لك فقط</span> مفاتيح القضية: الفخاخ والحكم المرجعي</summary>
       ${(k.traps || []).length ? `<table><tr><th>المرحلة</th><th>الفخ</th><th>وجه الصواب</th><th>السند</th></tr>${k.traps.map(t => `<tr><td>${esc(t.stage)}</td><td>${esc(t.trap)}</td><td>${esc(t.answer)}</td><td>${esc(t.basis)}</td></tr>`).join('')}</table>` : ''}
       ${k.reference_html ? `<h3>الحكم المرجعي</h3>${clean(k.reference_html)}` : ''}</details>
     ${html}`;
@@ -748,6 +780,8 @@ async function staffAssignment(id) {
   $app.querySelectorAll('[data-savestage]').forEach(b => b.onclick = () => {
     const sid = b.dataset.savestage;
     upd(sid, { task: $app.querySelector(`[data-task="${sid}"]`).value, criteria: $app.querySelector(`[data-crit="${sid}"]`).value.split('\n').map(x => x.trim()).filter(Boolean) });
+    const st = stages.find(x => x.id === sid), sc = $app.querySelector(`[data-scrit="${st.stage_no}"]`);
+    if (sc) { k.stage_criteria = { ...(k.stage_criteria || {}), [st.stage_no]: sc.value.split('\n').map(x => x.trim()).filter(Boolean) }; sb.from('case_assignment_keys').update({ content: k }).eq('assignment_id', id).then(({ error }) => error && fail(error)); }
   });
   $app.querySelectorAll('[data-addevt]').forEach(b => b.onclick = async () => {
     const sid = b.dataset.addevt, s = stages.find(s => s.id === sid);
