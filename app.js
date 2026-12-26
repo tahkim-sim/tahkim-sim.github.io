@@ -264,6 +264,7 @@ async function route() {
   try {
     if (parts[0] === 'case') return await studentCase(parts[1]);
     if (parts[0] === 'section' && isStaff()) return await sectionPage(parts[1], parts[2] || 'matrix');
+    if (parts[0] === 'plan' && isStaff() && planOf(Number(parts[2]))) return await casePage(parts[1], parts[2], parts[3]);
     if (parts[0] === 'assignment' && isStaff()) return await staffAssignment(parts[1]);
     if (parts[0] === 'bank' && isStaff()) return await bankPage(parts[1]);
     if (parts[0] === 'admin' && ME.role === 'supervisor') return await adminPage();
@@ -271,7 +272,16 @@ async function route() {
     return await studentHome();
   } catch (e) { fail(e); $app.innerHTML = `<div class="card">حدث خطأ أثناء التحميل: ${esc(e.message)}</div>`; }
 }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', async () => {
+  // تعديل غير محفوظ في صفحة القضية
+  if (EDIT.dirty) {
+    const to = location.hash;
+    history.replaceState(null, '', EDIT.hash);
+    if (!await ask('<h3>لم تحفظ تعديلاتك</h3><p>إن خرجت من الصفحة الآن ضاعت التعديلات.</p>', 'خروج دون حفظ', true)) return;
+    EDIT.dirty = false; history.pushState(null, '', to);
+  }
+  route();
+});
 
 // ================================================================ الطالب
 async function studentHome() {
@@ -518,7 +528,8 @@ async function sectionPage(id, tab) {
       return `<tr><td>${label}</td>${cells}</tr>`;
     }).join('');
     const legend = ['locked', 'open', 'submitted', 'approved', 'returned'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
-    const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); return `<th>القضية ${sq}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">الأسبوعان ${p.weeks}</div>` : ''}</th>`; };
+    const temps = present ? [] : await q(sb.from('case_templates').select('id,content'));
+    const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">الأسبوعان ${p.weeks}</div>` : ''}</th>`; };
     $app.innerHTML = (present ? `<h1>${esc(sec.title)}</h1>` : head) + `
       <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span></div>
       <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات</button>`}</div></div>
@@ -638,6 +649,7 @@ async function sectionPage(id, tab) {
       const t = temps.find(t => t.id === tsel.value);
       const studs = [...document.querySelectorAll('#as-studs input[type=checkbox]:checked')].map(c => c.value);
       if (!t || !studs.length) return toast('اختر القضية والطلاب.');
+      if (!caseReady(t.content)) return toast('هذه القضية غير مكتملة: أكمل وقائعها والمطلوب في كل مراحلها قبل إسنادها.');
       const role = rsel.value, seq = Number(ssel.value), max = Number(document.getElementById('as-max').value);
       if (!(max > 0)) return toast('اكتب الدرجة العظمى للقضية.');
       const start = new Date(document.getElementById('as-start').value + 'T08:00:00');
@@ -703,6 +715,103 @@ async function sectionPage(id, tab) {
       } catch (e) { fail(e); }
     };
   }
+}
+
+// ================================================================ قضايا خطة الفصل: معاينة وتعديل قبل الإسناد
+const STAGE_TITLES = { 1: 'اتفاق التحكيم', 2: 'طلب التحكيم', 3: 'تشكيل هيئة التحكيم', 4: 'الإجراءات الأولية', 5: 'تبادل المذكرات', 6: 'الجلسات والإثبات', 7: 'المداولة والحكم', 8: 'ما بعد الحكم', 9: 'البطلان والتنفيذ' };
+const ORD = ['', 'الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة'];
+const stageRange = p => { const [a, b] = p.stages.split('–').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); };
+const caseReady = c => !!(c?.student_content?.facts_html && (c.stages || []).length && c.stages.every(s => s.task));
+const EDIT = { dirty: false, hash: '' };
+window.addEventListener('beforeunload', e => { if (EDIT.dirty) e.preventDefault(); });
+const getP = (o, p) => p.split('.').reduce((x, k) => x?.[k], o);
+const setP = (o, p, v) => { const ks = p.split('.'), l = ks.pop(); let x = o; ks.forEach(k => { x = x[k] ?? (x[k] = {}); }); x[l] = v; };
+
+async function casePage(secId, seqStr, tid, editing = false, work = null) {
+  const seq = Number(seqStr), p = planOf(seq);
+  const { sec, members, asg } = await sectionData(secId);
+  const temps = (await q(sb.from('case_templates').select('id,title,bank,owner_id,content').order('created_at')))
+    .filter(t => t.content?.role === p.role || asg.some(a => a.sequence === seq && a.template_id === t.id));
+  const base = `#/plan/${secId}/${seq}`;
+  const t = temps.find(x => x.id === tid) || temps[0];
+  EDIT.dirty = !!work; EDIT.hash = location.hash;
+  const create = async () => {
+    try {
+      const title = `القضية ${ORD[seq]} (مسودة)`;
+      const content = { title, role: p.role, summary: '', student_content: { facts_html: '', documents: [] },
+        stages: stageRange(p).map(no => ({ no, title: STAGE_TITLES[no], task: '', criteria: [], days: 4, weight: 0, documents: [] })),
+        keys: { traps: [], reference_html: '', stage_criteria: {} } };
+      const n = await q(sb.from('case_templates').insert({ title, content, owner_id: ME.id }).select('id').single());
+      history.replaceState(null, '', `${base}/${n.id}`); casePage(secId, seq, n.id, true);
+    } catch (e) { fail(e); }
+  };
+  const head = `<p class="small"><a href="#/section/${secId}/matrix">← ${esc(sec.title)}</a></p>
+    <div class="row">${PLAN.map(x => `<a class="small" href="#/plan/${secId}/${x.seq}" style="${x.seq === seq ? 'font-weight:700;text-decoration:none' : ''}">القضية ${x.seq}</a>`).join(' · ')}</div>
+    <h1 style="margin-top:10px">القضية ${ORD[seq]}</h1><p class="muted">دور الطالب: ${esc(ROLE_LABEL[p.role])} · المراحل ${p.stages} · الأسبوعان ${p.weeks}</p>`;
+  if (!t) {
+    $app.innerHTML = head + `<div class="card"><strong>لم تُكتب هذه القضية بعد.</strong>
+      <p class="muted">مراحلها المقررة: ${stageRange(p).map(n => `${n}: ${STAGE_TITLES[n]}`).join('، ')}.</p>
+      <button class="btn" id="c-new">إنشاء مسودة القضية وكتابتها</button></div>`;
+    document.getElementById('c-new').onclick = create; return;
+  }
+  const c = work || JSON.parse(JSON.stringify(t.content || {}));
+  c.title = c.title || t.title;
+  c.student_content = c.student_content || {}; c.keys = c.keys || {};
+  const canEdit = ME.role === 'supervisor' || t.owner_id === ME.id;
+  const none = '<p class="muted small">لم يُكتب بعد.</p>';
+  const html = path => { const v = getP(c, path) || ''; return editing
+    ? `<div class="toolbar"><button type="button" data-cmd="bold"><b>عريض</b></button><button type="button" data-cmd="insertOrderedList">ترقيم</button><button type="button" data-cmd="insertUnorderedList">بنود</button></div><div class="editor" style="min-height:110px" contenteditable="true" data-p="${path}" data-t="html">${clean(v)}</div>`
+    : (v ? clean(v) : none); };
+  const text = (path, label) => `<div><label>${label}</label><input data-p="${path}" data-t="text" value="${esc(getP(c, path) ?? '')}"></div>`;
+  const lines = path => { const v = getP(c, path) || []; return editing ? `<textarea data-p="${path}" data-t="lines" placeholder="كل معيار في سطر">${esc(v.join('\n'))}</textarea>` : (v.length ? `<ul>${v.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : none); };
+  const docs = path => { const v = getP(c, path) || []; return v.map((d, i) => editing
+    ? `<div class="doc"><div class="spread"><strong>مستند ${i + 1}</strong><button type="button" class="linkish" data-del="${path}.${i}">حذف المستند</button></div>${text(`${path}.${i}.title`, 'عنوان المستند')}<label>نص المستند</label>${html(`${path}.${i}.body_html`)}</div>`
+    : `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('') + (editing ? `<button type="button" class="linkish" data-add="${path}">+ إضافة مستند</button>` : v.length ? '' : '<p class="muted small">لا مستندات.</p>'); };
+  const see = '<span class="vis-chip">يراه الطالب</span>', only = '<span class="so-chip">يظهر لك فقط</span>';
+  const traps = c.keys.traps || [];
+  const trapHtml = editing
+    ? traps.map((x, i) => `<div class="mark-row"><div class="grid">${text(`keys.traps.${i}.stage`, 'المرحلة')}${text(`keys.traps.${i}.basis`, 'السند')}${text(`keys.traps.${i}.trap`, 'الفخ')}${text(`keys.traps.${i}.answer`, 'وجه الصواب')}</div><button type="button" class="linkish" data-del="keys.traps.${i}">حذف الفخ</button></div>`).join('') + '<button type="button" class="linkish" data-add="keys.traps">+ إضافة فخ</button>'
+    : traps.length ? `<table><tr><th>المرحلة</th><th>الفخ</th><th>وجه الصواب</th><th>السند</th></tr>${traps.map(x => `<tr><td>${esc(x.stage)}</td><td>${esc(x.trap)}</td><td>${esc(x.answer)}</td><td>${esc(x.basis)}</td></tr>`).join('')}</table>` : none;
+  const given = asg.filter(a => a.template_id === t.id);
+  const who = a => { const m = members.find(m => m.student_id === a.student_id); return esc(m?.profiles?.full_name || m?.profiles?.email || '—'); };
+  const bar = editing ? '<div class="row"><button class="btn" data-save>حفظ التعديلات</button><button class="btn ghost" data-cancel>إلغاء</button></div>'
+    : `<div class="row">${canEdit ? '<button class="btn" data-edit>تعديل القضية</button>' : '<span class="muted small">هذه القضية من البنك العام، ولا يعدّلها إلا صاحبها أو المشرف.</span>'}<a href="#/section/${secId}/assign">إسنادها إلى الطلاب</a></div>`;
+  $app.innerHTML = head + `
+    ${temps.length > 1 && !editing ? `<div class="card"><strong>القضايا المعدّة لهذا الدور</strong>${temps.map(x => `<div>${x.id === t.id ? '◂ ' + esc(x.title) : `<a href="${base}/${x.id}">${esc(x.title)}</a>`}</div>`).join('')}</div>` : ''}
+    <div class="card"><div class="spread">${editing ? `<div style="flex:1">${text('title', 'عنوان القضية')}</div>` : `<h2 style="margin:0">${esc(t.title)}</h2>`}${caseReady(c) ? '' : '<span class="badge b-submitted">غير مكتملة</span>'}</div>
+      ${given.length ? `<p class="small">أُسندت إلى: ${given.map(a => `<a href="#/assignment/${a.id}">${who(a)}</a>`).join('، ')}. لكل طالب نسخة مستقلة، فالتعديل هنا يسري على من تُسند إليه لاحقاً، أما نسخة من أُسندت إليه فتُعدّل من صفحته.</p>` : '<p class="small muted">لم تُسند إلى أي طالب في هذا الفصل، ولا يراها الطلاب.</p>'}
+      <div style="margin-top:10px">${bar}</div></div>
+    <div class="card"><h2 style="margin-top:0">الوقائع ${see}</h2>${html('student_content.facts_html')}<h2>المستندات ${see}</h2>${docs('student_content.documents')}</div>
+    ${(c.stages || []).map((s, i) => `<div class="card"><h2 style="margin-top:0">المرحلة ${esc(s.no || i + 1)}: ${esc(s.title)}</h2>
+      ${editing ? `<div class="grid">${text(`stages.${i}.title`, 'عنوان المرحلة')}<div><label>مدة المرحلة بالأيام</label><input type="number" min="1" data-p="stages.${i}.days" data-t="num" value="${esc(s.days || 4)}"></div></div>` : `<p class="small muted">المدة: ${esc(s.days || 4)} أيام</p>`}
+      <h3>المطلوب من الطالب ${see}</h3>${html(`stages.${i}.task`)}
+      <h3>معايير التقييم ${see}</h3>${lines(`stages.${i}.criteria`)}
+      <h3>مستندات المرحلة ${see}</h3>${docs(`stages.${i}.documents`)}
+      <div class="staff-only">${only}<strong>معايير المدرّس التفصيلية</strong>${lines(`keys.stage_criteria.${s.no || i + 1}`)}</div></div>`).join('')}
+    <div class="card staff-only">${only}<h2 style="margin-top:0">الفخاخ</h2>${trapHtml}<h2>الحكم المرجعي</h2>${html('keys.reference_html')}</div>
+    ${editing ? `<div class="card">${bar}</div>` : ''}`;
+
+  $app.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => casePage(secId, seq, t.id, true));
+  if (!editing) return;
+  const collect = () => { $app.querySelectorAll('[data-p]').forEach(el => {
+    const k = el.dataset.t;
+    setP(c, el.dataset.p, k === 'html' ? (el.textContent.trim() ? clean(el.innerHTML) : '') : k === 'lines' ? el.value.split('\n').map(x => x.trim()).filter(Boolean) : k === 'num' ? Number(el.value) || 4 : el.value.trim());
+  }); return c; };
+  const redraw = async () => { const y = window.scrollY; await casePage(secId, seq, t.id, true, c); window.scrollTo(0, y); };
+  $app.oninput = e => { if (e.target.closest?.('[data-p]')) EDIT.dirty = true; };
+  $app.querySelectorAll('.toolbar button').forEach(b => b.onmousedown = e => { e.preventDefault(); document.execCommand(b.dataset.cmd, false, null); });
+  $app.querySelectorAll('.editor').forEach(ed => ed.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }));
+  $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { collect(); const k = b.dataset.add; setP(c, k, [...(getP(c, k) || []), k === 'keys.traps' ? { stage: '', trap: '', answer: '', basis: '' } : { title: '', body_html: '' }]); redraw(); });
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { collect(); const ks = b.dataset.del.split('.'), i = Number(ks.pop()), k = ks.join('.'); setP(c, k, getP(c, k).filter((_, j) => j !== i)); redraw(); });
+  $app.querySelectorAll('[data-cancel]').forEach(b => b.onclick = async () => { if (EDIT.dirty && !await ask('<h3>إلغاء التعديل</h3><p>ستضيع التعديلات التي لم تحفظها.</p>', 'إلغاء التعديل', true)) return; casePage(secId, seq, t.id); });
+  $app.querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
+    collect(); if (!c.title) return toast('اكتب عنوان القضية.');
+    try {
+      const ok = await q(sb.from('case_templates').update({ title: c.title, content: c, updated_at: new Date().toISOString() }).eq('id', t.id).select('id'));
+      if (!ok.length) throw new Error('لا صلاحية لتعديل هذه القضية.');
+      toast('حُفظت القضية.'); casePage(secId, seq, t.id);
+    } catch (e) { fail(e); }
+  });
 }
 
 // إرسال رابط الدخول لطالب: عميل منفصل لا يمسّ جلسة المدرّس
