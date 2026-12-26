@@ -9,17 +9,22 @@ let ME = null; // { id, email, full_name, role }
 // ---------------------------------------------------------------- أدوات عامة
 const ROLE_LABEL = {
   claimant_counsel: 'وكيل المدعي', respondent_counsel: 'وكيل المدعى عليه', secretary: 'أمين سر الهيئة',
-  sole_arbitrator: 'محكّم فرد', tribunal_chair: 'رئيس هيئة ثلاثية', court: 'المحكمة المختصة'
+  sole_arbitrator: 'محكّم فرد', expert: 'خبير', tribunal_chair: 'رئيس هيئة ثلاثية', court: 'المحكمة المختصة'
 };
-// سلّم الأدوار في خطة الفصل
+// سلّم الأدوار في خطة الفصل: st أرقام المراحل وعناوينها، وdays مدة كل مرحلة
+const STAGE_TITLES = { 1: 'اتفاق التحكيم', 2: 'طلب التحكيم', 3: 'تشكيل هيئة التحكيم', 4: 'الإجراءات الأولية', 5: 'تبادل المذكرات', 6: 'الجلسات والإثبات', 7: 'المداولة والحكم', 8: 'ما بعد الحكم', 9: 'البطلان والتنفيذ' };
+const std = (...nos) => nos.map(no => [no, STAGE_TITLES[no]]);
 const PLAN = [
-  { seq: 1, role: 'claimant_counsel', stages: '1–3', weeks: '1–2' },
-  { seq: 2, role: 'respondent_counsel', stages: '1–4', weeks: '3–4' },
-  { seq: 3, role: 'secretary', stages: '2–6', weeks: '5–6' },
-  { seq: 4, role: 'sole_arbitrator', stages: '4–7', weeks: '7–8' },
-  { seq: 5, role: 'tribunal_chair', stages: '5–8', weeks: '9–10' },
-  { seq: 6, role: 'court', stages: '9', weeks: '11–12' }
+  { seq: 1, role: 'claimant_counsel', st: std(1, 2, 3), days: 4, weeks: '1–2' },
+  { seq: 2, role: 'respondent_counsel', st: std(1, 2, 3, 4), days: 3, weeks: '3–4' },
+  { seq: 3, role: 'secretary', st: [[1, 'التبليغ وحساب المدد'], [2, 'محضر الجلسة']], days: 3, weeks: '5' },
+  { seq: 4, role: 'sole_arbitrator', st: std(4, 5, 6, 7), days: 3, weeks: '6–7' },
+  { seq: 5, role: 'expert', st: [[1, 'قبول المهمة والإفصاح وتحديد النطاق'], [2, 'تقرير الخبرة']], days: 3, weeks: '8' },
+  { seq: 6, role: 'tribunal_chair', st: std(7, 8), days: 6, weeks: '9–10' },
+  { seq: 7, role: 'court', st: std(9), days: 10, weeks: '11–12' }
 ];
+const weeksText = p => (p.weeks.includes('–') ? 'الأسبوعان ' : 'الأسبوع ') + p.weeks;
+const stagesText = p => p.st.length === 1 ? 'مرحلة واحدة' : p.st.length === 2 ? 'مرحلتان' : `${p.st.length} مراحل`;
 const planOf = sq => PLAN.find(p => p.seq === sq);
 const DONE = ['approved', 'approved_with_notes'];
 const STATUS_LABEL = {
@@ -529,7 +534,7 @@ async function sectionPage(id, tab) {
     }).join('');
     const legend = ['locked', 'open', 'submitted', 'approved', 'returned'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
     const temps = present ? [] : await q(sb.from('case_templates').select('id,content'));
-    const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">الأسبوعان ${p.weeks}</div>` : ''}</th>`; };
+    const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">${weeksText(p)}</div>` : ''}</th>`; };
     $app.innerHTML = (present ? `<h1>${esc(sec.title)}</h1>` : head) + `
       <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span></div>
       <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات</button>`}</div></div>
@@ -618,7 +623,7 @@ async function sectionPage(id, tab) {
         <label>القضية</label><select id="as-t">${temps.map(tOpt).join('')}</select>
         <div id="as-hint" class="small muted"></div>
         <div class="grid">
-          <div><label>رقم القضية في خطة الفصل</label><select id="as-seq">${PLAN.map(p => `<option value="${p.seq}" ${p.seq === nextSeq ? 'selected' : ''}>${done(p.seq) ? '✓ ' : ''}القضية ${p.seq}: ${ROLE_LABEL[p.role]} (المراحل ${p.stages}، الأسبوعان ${p.weeks})</option>`).join('')}</select></div>
+          <div><label>رقم القضية في خطة الفصل</label><select id="as-seq">${PLAN.map(p => `<option value="${p.seq}" ${p.seq === nextSeq ? 'selected' : ''}>${done(p.seq) ? '✓ ' : ''}القضية ${p.seq}: ${ROLE_LABEL[p.role]} (${stagesText(p)}، ${weeksText(p)})</option>`).join('')}</select></div>
           <div><label>تاريخ فتح المرحلة الأولى</label><input id="as-start" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
           <div><label>الدرجة العظمى للقضية</label><input id="as-max" type="number" min="1" value="10"></div>
         </div>
@@ -718,9 +723,7 @@ async function sectionPage(id, tab) {
 }
 
 // ================================================================ قضايا خطة الفصل: معاينة وتعديل قبل الإسناد
-const STAGE_TITLES = { 1: 'اتفاق التحكيم', 2: 'طلب التحكيم', 3: 'تشكيل هيئة التحكيم', 4: 'الإجراءات الأولية', 5: 'تبادل المذكرات', 6: 'الجلسات والإثبات', 7: 'المداولة والحكم', 8: 'ما بعد الحكم', 9: 'البطلان والتنفيذ' };
-const ORD = ['', 'الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة'];
-const stageRange = p => { const [a, b] = p.stages.split('–').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); };
+const ORD = ['', 'الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة'];
 const caseReady = c => !!(c?.student_content?.facts_html && (c.stages || []).length && c.stages.every(s => s.task));
 const EDIT = { dirty: false, hash: '' };
 window.addEventListener('beforeunload', e => { if (EDIT.dirty) e.preventDefault(); });
@@ -739,7 +742,7 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
     try {
       const title = `القضية ${ORD[seq]} (مسودة)`;
       const content = { title, role: p.role, summary: '', student_content: { facts_html: '', documents: [] },
-        stages: stageRange(p).map(no => ({ no, title: STAGE_TITLES[no], task: '', criteria: [], days: 4, weight: 0, documents: [] })),
+        stages: p.st.map(([no, title]) => ({ no, title, task: '', criteria: [], days: p.days, weight: 0, documents: [] })),
         keys: { traps: [], reference_html: '', stage_criteria: {} } };
       const n = await q(sb.from('case_templates').insert({ title, content, owner_id: ME.id }).select('id').single());
       history.replaceState(null, '', `${base}/${n.id}`); casePage(secId, seq, n.id, true);
@@ -747,10 +750,10 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
   };
   const head = `<p class="small"><a href="#/section/${secId}/matrix">← ${esc(sec.title)}</a></p>
     <div class="row">${PLAN.map(x => `<a class="small" href="#/plan/${secId}/${x.seq}" style="${x.seq === seq ? 'font-weight:700;text-decoration:none' : ''}">القضية ${x.seq}</a>`).join(' · ')}</div>
-    <h1 style="margin-top:10px">القضية ${ORD[seq]}</h1><p class="muted">دور الطالب: ${esc(ROLE_LABEL[p.role])} · المراحل ${p.stages} · الأسبوعان ${p.weeks}</p>`;
+    <h1 style="margin-top:10px">القضية ${ORD[seq]}</h1><p class="muted">دور الطالب: ${esc(ROLE_LABEL[p.role])} · ${stagesText(p)} · ${weeksText(p)}</p>`;
   if (!t) {
     $app.innerHTML = head + `<div class="card"><strong>لم تُكتب هذه القضية بعد.</strong>
-      <p class="muted">مراحلها المقررة: ${stageRange(p).map(n => `${n}: ${STAGE_TITLES[n]}`).join('، ')}.</p>
+      <p class="muted">مراحلها المقررة: ${p.st.map(([n, x]) => `${n}: ${x}`).join('، ')}.</p>
       <button class="btn" id="c-new">إنشاء مسودة القضية وكتابتها</button></div>`;
     document.getElementById('c-new').onclick = create; return;
   }
