@@ -50,6 +50,8 @@ function lateBy(due, at) {
   return h < 24 ? `${h} ساعة` : `${Math.round(h / 24)} يوم`;
 }
 
+// موعد نهاية المرحلة: آخر دقيقة من اليوم الذي تنتهي فيه المدة
+function dueFrom(from, days) { const d = new Date(from); d.setDate(d.getDate() + Number(days || 4)); d.setHours(23, 59, 0, 0); return d; }
 // العدّاد التنازلي للمراحل
 function arCount(n, one, two, few, many) { return n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`; }
 function fmtLeft(ms) {
@@ -380,15 +382,25 @@ async function studentCase(id) {
     e.preventDefault(); document.execCommand(b.dataset.cmd, false, b.dataset.val || null);
   });
 
-  // المحرر: الحفظ التلقائي وعدّ اللصق
-  $app.querySelectorAll('.editor').forEach(ed => {
+  // المحرر: الحفظ التلقائي وعدّ اللصق وقياس وقت الكتابة
+  if (window._actTimer) clearInterval(window._actTimer);
+  const eds = [...$app.querySelectorAll('.editor')];
+  window._actTimer = setInterval(() => {
+    const now = Date.now();
+    eds.forEach(ed => { if (document.visibilityState === 'visible' && now - (ed._lastAct || 0) < 60000) ed._pending = (ed._pending || 0) + 15; });
+  }, 15000);
+  eds.forEach(ed => {
     const stage = ed.dataset.stage;
     const key = 'pasted:' + stage;
     let pasted = Number(localStorage.getItem(key) || 0);
     let timer = null;
+    ['input', 'keydown'].forEach(ev => ed.addEventListener(ev, () => { ed._lastAct = Date.now(); }));
+    ed._pending = 0;
     const save = async () => {
+      const delta = ed._pending;
       try {
-        await q(sb.rpc('save_draft', { p_stage: stage, p_body: ed.innerHTML, p_pasted: pasted }));
+        await q(sb.rpc('save_draft', { p_stage: stage, p_body: ed.innerHTML, p_pasted: pasted, p_active_delta: delta }));
+        ed._pending -= delta;
         $app.querySelector(`[data-saved="${stage}"]`).textContent = 'حُفظت المسودة ' + fmtT.format(new Date());
       } catch (e) { $app.querySelector(`[data-saved="${stage}"]`).textContent = 'تعذّر حفظ المسودة، تحقق من الاتصال.'; }
     };
@@ -410,7 +422,7 @@ async function studentCase(id) {
     if (!await ask('<h3>تسليم المرحلة</h3><p>بعد التسليم لا يمكنك التعديل إلا إذا طلب المدرّس الإعادة. هل تريد التسليم الآن؟</p>', 'سلّم')) return;
     b.disabled = true;
     try {
-      await q(sb.rpc('submit_stage', { p_stage: b.dataset.submit, p_body: ed.innerHTML, p_pasted: ed._pasted() }));
+      await q(sb.rpc('submit_stage', { p_stage: b.dataset.submit, p_body: ed.innerHTML, p_pasted: ed._pasted(), p_active_delta: ed._pending || 0 }));
       ed._clearPasted(); toast('تم التسليم.'); studentCase(id);
     } catch (e) { b.disabled = false; fail(e); }
   });
@@ -677,7 +689,7 @@ async function sectionPage(id, tab) {
           const a = asg.find(a => a.id === s.assignment_id);
           const tmp = document.createElement('div'); tmp.innerHTML = clean(sub.body);
           return { submission_id: sub.id, student: name(a.student_id), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
-            task: s.task, criteria: s.criteria, version: sub.version, is_late: sub.is_late, paste_ratio: metrics.find(m => m.submission_id === sub.id)?.paste_ratio,
+            task: s.task, criteria: s.criteria, version: sub.version, is_late: sub.is_late, paste_ratio: metrics.find(m => m.submission_id === sub.id)?.paste_ratio, active_minutes: Math.round((metrics.find(m => m.submission_id === sub.id)?.active_seconds || 0) / 60),
             answer_text: tmp.innerText, case_keys: keys.find(k => k.assignment_id === s.assignment_id)?.content };
         });
         download(`tasleemat-${sec.title}-${new Date().toISOString().slice(0, 10)}.json`, {
@@ -708,12 +720,11 @@ async function assignCase(sectionId, studentId, t, role, seq, start) {
   const c = t.content || {};
   const a = await q(sb.from('case_assignments').insert({ section_id: sectionId, student_id: studentId, template_id: t.id, role, title: c.title || t.title, sequence: seq, student_content: c.student_content || {} }).select().single());
   await q(sb.from('case_assignment_keys').insert({ assignment_id: a.id, content: c.keys || {} }));
-  let due = new Date(start);
   const rows = (c.stages || []).map((s, i) => {
-    due = new Date(due.getTime() + (Number(s.days) || 3) * 864e5);
-    due.setHours(23, 59, 0, 0);
+    const days = Number(s.days) || 4;
     return { assignment_id: a.id, stage_no: s.no || i + 1, title: s.title || '', task: s.task || '', criteria: s.criteria || [], weight: s.weight || 0,
-      documents: s.documents || [], due_at: due.toISOString(), status: i === 0 ? 'open' : 'locked', opened_at: i === 0 ? new Date().toISOString() : null };
+      documents: s.documents || [], duration_days: days, due_at: i === 0 ? dueFrom(start, days).toISOString() : null,
+      status: i === 0 ? 'open' : 'locked', opened_at: i === 0 ? new Date().toISOString() : null };
   });
   if (rows.length) await q(sb.from('stages').insert(rows));
 }
@@ -737,7 +748,8 @@ async function staffAssignment(id) {
     return `<div class="card">
       <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status, STAFF_STATUS_LABEL)}</div>
       <div class="grid" style="margin-top:6px">
-        <div><label>الموعد النهائي</label><input type="datetime-local" data-due="${s.id}" value="${s.due_at ? new Date(new Date(s.due_at) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ''}"></div>
+        <div><label>الموعد النهائي</label><input type="datetime-local" data-due="${s.id}" value="${s.due_at ? new Date(new Date(s.due_at) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ''}">${!s.due_at && s.duration_days ? `<div class="small muted">يُحسب عند انفتاح المرحلة</div>` : ''}</div>
+        <div><label>مدة المرحلة بالأيام</label><input type="number" min="1" data-days="${s.id}" value="${s.duration_days || ''}"></div>
         <div><label>الوزن من الدرجة</label><input type="number" data-weight="${s.id}" value="${s.weight}"></div>
         <div><label>الحالة</label><select data-status="${s.id}">${Object.keys(STAFF_STATUS_LABEL).map(k => `<option value="${k}" ${k === s.status ? 'selected' : ''}>${STAFF_STATUS_LABEL[k]}</option>`).join('')}</select></div>
       </div>
@@ -759,7 +771,7 @@ async function staffAssignment(id) {
       </details>
       ${ss.length ? `<h3>التسليم${ss.length > 1 ? 'ات' : ''}</h3>` + ss.map(x => {
         const mm = metrics.find(m => m.submission_id === x.id);
-        return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · <span class="so-inline">نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong></span></summary><div class="rendered">${clean(x.body)}</div></details>`;
+        return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · <span class="so-inline">نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong> · وقت الكتابة الفعلي: <strong>${mm ? (mm.active_seconds >= 60 ? fmtLeft(mm.active_seconds * 1000) : 'أقل من دقيقة') : '—'}</strong></span></summary><div class="rendered">${clean(x.body)}</div></details>`;
       }).join('') : '<p class="muted small">لم يسلّم بعد.</p>'}
       ${last && !done ? `<div class="card staff-only">
         <span class="so-chip">يظهر لك فقط حتى تعتمده</span><h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
@@ -784,7 +796,11 @@ async function staffAssignment(id) {
   const upd = async (sid, patch) => { try { await q(sb.from('stages').update(patch).eq('id', sid)); toast('حُفظ.'); } catch (e) { fail(e); } };
   $app.querySelectorAll('[data-due]').forEach(i => i.onchange = () => upd(i.dataset.due, { due_at: i.value ? new Date(i.value).toISOString() : null }));
   $app.querySelectorAll('[data-weight]').forEach(i => i.onchange = () => upd(i.dataset.weight, { weight: Number(i.value || 0) }));
-  $app.querySelectorAll('[data-status]').forEach(i => i.onchange = () => upd(i.dataset.status, { status: i.value, ...(i.value === 'open' ? { opened_at: new Date().toISOString() } : {}) }));
+  $app.querySelectorAll('[data-days]').forEach(i => i.onchange = () => upd(i.dataset.days, { duration_days: Number(i.value) || null }));
+  $app.querySelectorAll('[data-status]').forEach(i => i.onchange = () => {
+    const st = stages.find(x => x.id === i.dataset.status);
+    upd(i.dataset.status, { status: i.value, ...(i.value === 'open' ? { opened_at: new Date().toISOString(), ...(!st.due_at && st.duration_days ? { due_at: dueFrom(new Date(), st.duration_days).toISOString() } : {}) } : {}) });
+  });
   $app.querySelectorAll('[data-savestage]').forEach(b => b.onclick = () => {
     const sid = b.dataset.savestage;
     upd(sid, { task: $app.querySelector(`[data-task="${sid}"]`).value, criteria: $app.querySelector(`[data-crit="${sid}"]`).value.split('\n').map(x => x.trim()).filter(Boolean) });
