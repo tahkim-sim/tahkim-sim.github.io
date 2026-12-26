@@ -69,7 +69,7 @@ function tickCountdowns() {
     const from = el.dataset.from ? new Date(el.dataset.from) : new Date(due - 4 * 864e5);
     const pct = Math.min(100, Math.max(0, (now - from) / (due - from) * 100 || 0));
     const cls = left <= 0 ? 'cd-late' : left < 864e5 ? 'cd-red' : left < 2 * 864e5 ? 'cd-amber' : 'cd-green';
-    const txt = left <= 0 ? `متأخر منذ ${fmtLeft(-left)}، والتسليم ما زال متاحاً` : `بقي ${fmtLeft(left)}`;
+    const txt = left <= 0 ? `فات الموعد ومضى عليه ${fmtLeft(-left)}، والتسليم ما زال متاحاً` : `بقي ${fmtLeft(left)}`;
     el.className = 'cd ' + cls + (el.classList.contains('cd-c') ? ' cd-c' : '');
     el.innerHTML = el.classList.contains('cd-c') ? `<span class="cd-t">${txt}</span>` : `<div class="cd-t">${txt}</div><div class="cd-bar"><span style="width:${left <= 0 ? 100 : pct}%"></span></div>`;
   });
