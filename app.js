@@ -179,13 +179,15 @@ function renderSetPassword() {
 
 async function renderJoinBox() {
   const reqs = await q(sb.from('join_requests').select('status,created_at').eq('student_id', ME.id).neq('status', 'approved').order('created_at', { ascending: false }));
-  let html = '';
+  let html = '<div id="joinbox">';
   reqs.forEach(r => {
     html += r.status === 'pending'
       ? '<div class="card"><span class="badge b-submitted">بانتظار الموافقة</span> طلب انضمامك إلى الفصل وصل إلى المدرّس في ' + dual(r.created_at) + '، وتظهر قضاياك هنا بعد موافقته.</div>'
       : '<div class="card"><span class="badge b-returned">لم يُقبل</span> لم يوافق المدرّس على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
   });
   html += '<details class="card"><summary>الانضمام إلى فصل آخر برمز الفصل</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الفصل"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
+  html += '</div>';
+  const old = document.getElementById('joinbox'); if (old) old.remove();
   $app.insertAdjacentHTML('beforeend', html);
   document.getElementById('j-go').onclick = async () => {
     const code = document.getElementById('j-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
