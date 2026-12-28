@@ -31,7 +31,10 @@ const STATUS_LABEL = {
   locked: 'مقفلة', open: 'بانتظار عملك', submitted: 'قيد مراجعة المدرّس',
   approved: 'مجتازة', approved_with_notes: 'مجتازة مع ملاحظات', returned: 'مطلوب إعادة'
 };
-const STAFF_STATUS_LABEL = { ...STATUS_LABEL, open: 'لم يسلّم', submitted: 'بانتظار مراجعتك' };
+const STAFF_STATUS_LABEL = { ...STATUS_LABEL, open: 'لم يسلّم', submitted: 'بانتظار مراجعتك', returned: 'في مهلة الإعادة' };
+// مهلة الإعادة الافتراضية: ثلاثة أيام للمراحل الثقيلة، ويومان لغيرها
+const resubmitDefault = s => Number(s?.duration_days || 3) >= 5 ? 3 : 2;
+const resubmitBadge = s => s?.resubmits ? `<span class="badge b-resub">أُعيدت ${s.resubmits === 1 ? 'مرة' : s.resubmits === 2 ? 'مرتين' : s.resubmits + ' مرات'}</span>` : '';
 // نتيجة كل معيار من معايير التقييم: [{ text, met, note }]
 const marksHtml = (marks) => (marks || []).length ? `<ul class="marks">${marks.map(c => `<li class="${c.met ? 'met' : 'unmet'}"><span class="mk">${c.met ? '✓' : '✗'}</span><div>${esc(c.text)} <span class="small muted">(${c.met ? 'متحقق' : 'غير متحقق'})</span>${c.note ? `<div class="mk-note">${esc(c.note)}</div>` : ''}</div></li>`).join('')}</ul>` : '';
 const DECISION_LABEL = { approved: 'اجتاز المرحلة', approved_with_notes: 'اجتاز المرحلة مع ملاحظات', returned: 'لم يجتز، ويعيد المرحلة' };
@@ -231,7 +234,7 @@ async function renderJoinBox() {
   reqs.forEach(r => {
     html += r.status === 'pending'
       ? '<div class="card"><span class="badge b-submitted">بانتظار الموافقة</span> طلب انضمامك إلى الفصل وصل إلى المدرّس في ' + dual(r.created_at) + '، وتظهر قضاياك هنا بعد موافقته.</div>'
-      : '<div class="card"><span class="badge b-returned">لم يُقبل</span> لم يوافق المدرّس على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
+      : '<div class="card"><span class="badge b-late">لم يُقبل</span> لم يوافق المدرّس على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
   });
   html += '<details class="card"><summary>الانضمام إلى فصل آخر برمز الفصل</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الفصل"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
   html += '</div>';
@@ -346,7 +349,7 @@ async function studentCase(id) {
     const late = s.due_at && new Date() > new Date(s.due_at);
     return `<div class="card" id="st-${s.id}">
       <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status)}</div>
-      ${s.due_at ? `<div class="small muted">الموعد النهائي: ${dual(s.due_at, true)}</div>` : ''}
+      ${s.due_at ? `<div class="small muted">${s.status === 'returned' ? 'مهلة الإعادة تنتهي' : 'الموعد النهائي'}: ${dual(s.due_at, true)}</div>` : ''}
       ${countdown(s)}
       <h3>المطلوب منك</h3><div>${clean(s.task)}</div>
       ${(s.criteria || []).length ? `<h3>معايير التقييم</h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
@@ -494,7 +497,7 @@ async function sectionData(id) {
   const sec = await q(sb.from('sections').select('*').eq('id', id).single());
   const members = await q(sb.from('section_members').select('student_id,reopened_until,open_all,profiles(id,full_name,email,university_id)').eq('section_id', id));
   const asg = await q(sb.from('case_assignments').select('id,student_id,title,role,sequence,template_id,final_score,max_score').eq('section_id', id).eq('hidden', false).order('sequence'));
-  const stages = asg.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at').in('assignment_id', asg.map(a => a.id)).order('stage_no')) : [];
+  const stages = asg.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at,resubmits').in('assignment_id', asg.map(a => a.id)).order('stage_no')) : [];
   return { sec, members, asg, stages };
 }
 
@@ -516,7 +519,7 @@ async function sectionPage(id, tab) {
         const st = stages.filter(s => s.assignment_id === a.id);
         const dots = st.map(s => {
           const late = s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at);
-          return `<span class="dot d-${s.status}" title="المرحلة ${s.stage_no}: ${esc(STAFF_STATUS_LABEL[s.status])}${late ? ' (متأخر)' : ''}" style="${late ? 'outline:2px solid var(--bad)' : ''}"></span>`;
+          return `<span class="dot d-${s.status}${s.resubmits ? ' rs' : ''}" title="المرحلة ${s.stage_no}: ${esc(STAFF_STATUS_LABEL[s.status])}${s.resubmits ? ` · أُعيدت ${s.resubmits}` : ''}${late ? ' (متأخر)' : ''}" style="${late ? 'outline:2px solid var(--bad)' : ''}"></span>`;
         }).join('');
         const done = st.length && st.every(s => DONE.includes(s.status));
         const late = st.some(s => s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at));
@@ -524,8 +527,11 @@ async function sectionPage(id, tab) {
         if (done) lab = `<div class="small" style="color:var(--accent);font-weight:700">✓ انتهى${present ? '' : a.final_score != null ? ' · ' + gradeText(a) : ' · بانتظار الدرجة'}</div>`;
         else {
           const k = st.findIndex(s => !DONE.includes(s.status));
-          lab = `<div class="small" style="font-weight:700${late ? ';color:var(--bad)' : ''}">حالياً · المرحلة ${k + 1} من ${st.length}${late ? ' · متأخر' : ''}</div>`;
+          const rs = st[k]?.status === 'returned';
+          lab = `<div class="small" style="font-weight:700${late ? ';color:var(--bad)' : rs ? ';color:var(--resub)' : ''}">${rs ? 'مهلة إعادة' : 'حالياً'} · المرحلة ${k + 1} من ${st.length}${rs && st[k].due_at && !present ? ` · حتى ${dual(st[k].due_at)}` : ''}${late ? ' · متأخر' : ''}</div>`;
         }
+        const nRs = st.reduce((t, s) => t + (s.resubmits || 0), 0);
+        if (nRs && !present) lab += `<div class="small" style="color:var(--resub)">مرات الإعادة: ${nRs}</div>`;
         const inner = `${lab}<div>${dots}</div><div class="small muted">${esc(a.title)}</div>`;
         return `<td>${present ? inner : `<a href="#/assignment/${a.id}" style="text-decoration:none;color:inherit;display:block">${inner}</a>`}</td>`;
       }).join('');
@@ -536,7 +542,7 @@ async function sectionPage(id, tab) {
     const temps = present ? [] : await q(sb.from('case_templates').select('id,content'));
     const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">${weeksText(p)}</div>` : ''}</th>`; };
     $app.innerHTML = (present ? `<h1>${esc(sec.title)}</h1>` : head) + `
-      <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span></div>
+      <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span> &nbsp; <span class="small"><span class="dot d-approved rs"></span> مرّت بإعادة</span></div>
       <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات</button>`}</div></div>
       <div class="card" style="overflow:auto;padding:0;margin-top:12px"><table class="matrix"><tr><th>الطالب</th>${seqs.map(th).join('')}</tr>${rows || `<tr><td colspan="${seqs.length + 1}" class="muted">لا طلاب بعد.</td></tr>`}</table></div>`;
     const nb = document.getElementById('names');
@@ -557,7 +563,7 @@ async function sectionPage(id, tab) {
       ${ungraded.length ? `<div class="card"><strong>قضايا انتهت مراحلها وتنتظر درجتها</strong>${ungraded.map(a => `<div><a href="#/assignment/${a.id}">${esc(name(a.student_id))}: ${esc(a.title)}</a></div>`).join('')}</div>` : ''}
       ${inq.length ? `<div class="card"><a href="#/section/${id}/inquiries">${inq.length} استفسار بانتظار ردّك</a></div>` : ''}
       <div class="card" style="padding:0"><table><tr><th>الطالب</th><th>القضية</th><th>المرحلة</th><th>سُلّمت</th><th></th></tr>
-      ${list.map(({ s, sub, a }) => `<tr><td>${esc(name(a.student_id))}</td><td>${esc(a.title)}</td><td>${s.stage_no}: ${esc(s.title)}${sub?.version > 1 ? ` (نسخة ${sub.version})` : ''}</td>
+      ${list.map(({ s, sub, a }) => `<tr><td>${esc(name(a.student_id))}</td><td>${esc(a.title)}</td><td>${s.stage_no}: ${esc(s.title)}${sub?.version > 1 ? ` (نسخة ${sub.version})` : ''} ${s.resubmits ? '<span class="badge b-resub">نسخة معدّلة بعد الإعادة</span>' : ''}</td>
         <td>${dual(sub?.submitted_at, true)} ${sub?.is_late ? '<span class="badge b-late">متأخر</span>' : ''}</td><td><a href="#/assignment/${a.id}">مراجعة</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا تسليمات بانتظار المراجعة.</td></tr>'}</table></div>`;
     return;
   }
@@ -865,7 +871,8 @@ async function staffAssignment(id) {
     const draft = last && revs.filter(r => r.submission_id === last.id && !r.released).pop();
     const done = last && revs.find(r => r.submission_id === last.id && r.released);
     return `<div class="card">
-      <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status, STAFF_STATUS_LABEL)}</div>
+      <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3><span>${resubmitBadge(s)} ${badge(s.status, STAFF_STATUS_LABEL)}</span></div>
+      ${s.status === 'returned' && s.due_at ? `<div class="small" style="color:var(--resub)">مهلة الإعادة حتى ${dual(s.due_at, true)}</div>` : ''}
       <div class="grid" style="margin-top:6px">
         <div><label>الموعد النهائي</label><input type="datetime-local" data-due="${s.id}" value="${s.due_at ? new Date(new Date(s.due_at) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ''}">${!s.due_at && s.duration_days ? `<div class="small muted">يُحسب عند انفتاح المرحلة</div>` : ''}</div>
         <div><label>مدة المرحلة بالأيام</label><input type="number" min="1" data-days="${s.id}" value="${s.duration_days || ''}"></div>
@@ -893,7 +900,8 @@ async function staffAssignment(id) {
       }).join('') : '<p class="muted small">لم يسلّم بعد.</p>'}
       ${last && !done ? `<div class="card staff-only">
         <span class="so-chip">يظهر لك فقط حتى تعتمده</span><h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
-        <div class="grid"><div><label>القرار</label><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+        <div class="grid"><div><label>القرار</label><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+          <div data-rsbox="${last.id}" ${draft?.decision === 'returned' ? '' : 'hidden'}><label>مهلة الإعادة بالأيام</label><input type="number" min="1" max="14" data-rsdays="${last.id}" value="${draft?.resubmit_days || resubmitDefault(s)}"><div class="small muted">تُحسب من لحظة اعتماد القرار</div></div></div>
         ${(s.criteria || []).length ? `<label>معايير التقييم: ضع علامة صح أمام المعيار المتحقق</label><div data-marks="${last.id}">${s.criteria.map((c, i) => { const d = (draft?.criteria_marks || [])[i] || {}; return `<div class="mark-row" data-text="${esc(c)}"><label class="mark-line"><input type="checkbox" ${d.met ? 'checked' : ''}><span>${esc(c)}</span></label><button type="button" class="linkish" data-addnote ${d.note ? 'hidden' : ''}>+ إضافة ملاحظة</button><textarea placeholder="ملاحظة على هذا المعيار، يراها الطالب بعد الاعتماد" ${d.note ? '' : 'hidden'}>${esc(d.note || '')}</textarea></div>`; }).join('')}</div>` : ''}
         <label>ملاحظات عامة للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
         <div class="row" style="margin-top:8px"><button class="btn" data-release="${last.id}" data-draft="${draft?.id || ''}">اعتماد وإرسال للطالب</button></div></div>` : ''}
@@ -960,16 +968,19 @@ async function staffAssignment(id) {
     const docs = [...(s.documents || []), { title, body_html: esc(body).replace(/\n/g, '<br>'), injected_at: new Date().toISOString() }];
     await upd(sid, { documents: docs }); staffAssignment(id);
   });
+  $app.querySelectorAll('[data-dec]').forEach(sel => sel.onchange = () => { const box = $app.querySelector(`[data-rsbox="${sel.dataset.dec}"]`); if (box) box.hidden = sel.value !== 'returned'; });
   $app.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => { const t = b.nextElementSibling; b.hidden = true; t.hidden = false; t.focus(); });
   $app.querySelectorAll('[data-release]').forEach(b => b.onclick = async () => {
     const subId = b.dataset.release;
     const decision = $app.querySelector(`[data-dec="${subId}"]`).value;
     const feedback = $app.querySelector(`[data-fb="${subId}"]`).value;
     if (!decision) return toast('اختر القرار.');
+    const rsDays = decision === 'returned' ? Number($app.querySelector(`[data-rsdays="${subId}"]`)?.value) || null : null;
+    if (decision === 'returned' && !(rsDays >= 1)) return toast('اكتب مهلة الإعادة بالأيام.');
     const marks = [...$app.querySelectorAll(`[data-marks="${subId}"] .mark-row`)].map(r => ({ text: r.dataset.text, met: r.querySelector('input').checked, note: r.querySelector('textarea').value.trim() }));
-    if (!await ask(`<h3>اعتماد القرار: ${esc(DECISION_LABEL[decision])}</h3>${marks.length ? `<p>المعايير المتحققة: <strong>${marks.filter(m => m.met).length} من ${marks.length}</strong>، وما لم تضع عليه علامة يظهر للطالب «غير متحقق».</p>` : ''}<p>سيرى الطالب القرار والملاحظات${decision !== 'returned' ? '، وتُفتح له المرحلة التالية' : '، ويُطلب منه نسخة معدّلة'}.</p>`, 'اعتماد')) return;
+    if (!await ask(`<h3>اعتماد القرار: ${esc(DECISION_LABEL[decision])}</h3>${marks.length ? `<p>المعايير المتحققة: <strong>${marks.filter(m => m.met).length} من ${marks.length}</strong>، وما لم تضع عليه علامة يظهر للطالب «غير متحقق».</p>` : ''}<p>سيرى الطالب القرار والملاحظات${decision !== 'returned' ? '، وتُفتح له المرحلة التالية' : `، ويُطلب منه نسخة معدّلة خلال ${rsDays === 1 ? 'يوم واحد' : rsDays === 2 ? 'يومين' : rsDays + ' أيام'} تنتهي ${dual(dueFrom(new Date(), rsDays), true)}`}.</p>`, 'اعتماد')) return;
     try {
-      const row = { submission_id: subId, decision, feedback, criteria_marks: marks.length ? marks : null, source: 'instructor' };
+      const row = { submission_id: subId, decision, feedback, criteria_marks: marks.length ? marks : null, source: 'instructor', resubmit_days: rsDays };
       let rid = b.dataset.draft;
       if (rid) await q(sb.from('reviews').update(row).eq('id', rid));
       else rid = (await q(sb.from('reviews').insert(row).select().single())).id;
