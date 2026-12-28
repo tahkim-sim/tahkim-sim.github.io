@@ -15,13 +15,13 @@ const ROLE_LABEL = {
 const STAGE_TITLES = { 1: 'اتفاق التحكيم', 2: 'طلب التحكيم', 3: 'تشكيل هيئة التحكيم', 4: 'الإجراءات الأولية', 5: 'تبادل المذكرات', 6: 'الجلسات والإثبات', 7: 'المداولة والحكم', 8: 'ما بعد الحكم', 9: 'البطلان والتنفيذ' };
 const std = (...nos) => nos.map(no => [no, STAGE_TITLES[no]]);
 const PLAN = [
-  { seq: 1, role: 'claimant_counsel', st: std(1, 2, 3), days: 4, weeks: '1–2' },
+  { seq: 1, role: 'claimant_counsel', st: [...std(1, 2, 3), [5, 'بيان الدعوى']], days: 3, weeks: '1–2' },
   { seq: 2, role: 'respondent_counsel', st: std(1, 2, 3, 4), days: 3, weeks: '3–4' },
-  { seq: 3, role: 'secretary', st: [[1, 'التبليغ وحساب المدد'], [2, 'محضر الجلسة']], days: 3, weeks: '5' },
-  { seq: 4, role: 'sole_arbitrator', st: std(4, 5, 6, 7), days: 3, weeks: '6–7' },
-  { seq: 5, role: 'expert', st: [[1, 'قبول المهمة والإفصاح وتحديد النطاق'], [2, 'تقرير الخبرة']], days: 3, weeks: '8' },
-  { seq: 6, role: 'tribunal_chair', st: std(7, 8), days: 6, weeks: '9–10' },
-  { seq: 7, role: 'court', st: std(9), days: 10, weeks: '11–12' }
+  { seq: 3, role: 'secretary', st: [[4, 'التبليغ وحساب المدد'], [6, 'محضر الجلسة']], days: 3, weeks: '5' },
+  { seq: 4, role: 'sole_arbitrator', st: [[4, 'الإجراءات الأولية'], [5, 'تبادل المذكرات والإثبات'], [7, 'المداولة والحكم']], days: 3, weeks: '6–7' },
+  { seq: 5, role: 'expert', st: [[1, 'مهمة الخبير الأولى: قبول المهمة والإفصاح وتحديد النطاق'], [2, 'مهمة الخبير الثانية: تقرير الخبرة']], days: 3, weeks: '8' },
+  { seq: 6, role: 'tribunal_chair', st: std(7, 8), days: 5, weeks: '9–10' },
+  { seq: 7, role: 'court', st: std(9), days: 5, weeks: '11–12' }
 ];
 const weeksText = p => (p.weeks.includes('–') ? 'الأسبوعان ' : 'الأسبوع ') + p.weeks;
 const stagesText = p => p.st.length === 1 ? 'مرحلة واحدة' : p.st.length === 2 ? 'مرحلتان' : `${p.st.length} مراحل`;
