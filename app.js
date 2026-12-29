@@ -1,4 +1,4 @@
-/* نظام محاكاة التدريب في التحكيم — الواجهة */
+/* منصة التدريب القانوني — المحاكاة التحكيمية — الواجهة */
 'use strict';
 
 const sb = supabase.createClient(window.APP_CONFIG.url, window.APP_CONFIG.key, { auth: { flowType: 'implicit', detectSessionInUrl: true, persistSession: true } });
@@ -8,16 +8,16 @@ let ME = null; // { id, email, full_name, role }
 
 // ---------------------------------------------------------------- أدوات عامة
 const ROLE_LABEL = {
-  claimant_counsel: 'وكيل المدعي', respondent_counsel: 'وكيل المدعى عليه', secretary: 'أمين سر الهيئة',
-  sole_arbitrator: 'محكّم فرد', expert: 'خبير', tribunal_chair: 'رئيس هيئة ثلاثية', court: 'المحكمة المختصة'
+  claimant_counsel: 'وكيل المدعي', respondent_counsel: 'وكيل المدعى عليه', secretary: 'أمين سر هيئة التحكيم',
+  sole_arbitrator: 'محكّم فرد', expert: 'خبير', tribunal_chair: 'رئيس هيئة التحكيم', court: 'المحكمة المختصة'
 };
-// سلّم الأدوار في خطة الفصل: st أرقام المراحل وعناوينها، وdays مدة كل مرحلة
+// سلّم الأدوار في خطة الشعبة: st أرقام المراحل وعناوينها، وdays مدة كل مرحلة
 const STAGE_TITLES = { 1: 'اتفاق التحكيم', 2: 'طلب التحكيم', 3: 'تشكيل هيئة التحكيم', 4: 'الإجراءات الأولية', 5: 'تبادل المذكرات', 6: 'الجلسات والإثبات', 7: 'المداولة والحكم', 8: 'ما بعد الحكم', 9: 'البطلان والتنفيذ' };
 const std = (...nos) => nos.map(no => [no, STAGE_TITLES[no]]);
 const PLAN = [
   { seq: 1, role: 'claimant_counsel', st: [...std(1, 2, 3), [5, 'بيان الدعوى']], days: 3, weeks: '1–2' },
   { seq: 2, role: 'respondent_counsel', st: std(1, 2, 3, 4), days: 3, weeks: '3–4' },
-  { seq: 3, role: 'secretary', st: [[4, 'التبليغ وحساب المدد'], [6, 'محضر الجلسة']], days: 3, weeks: '5' },
+  { seq: 3, role: 'secretary', st: [[4, 'الإبلاغ وحساب المدد'], [6, 'محضر الجلسة']], days: 3, weeks: '5' },
   { seq: 4, role: 'sole_arbitrator', st: [[4, 'الإجراءات الأولية'], [5, 'تبادل المذكرات والإثبات'], [7, 'المداولة والحكم']], days: 3, weeks: '6–7' },
   { seq: 5, role: 'expert', st: [[1, 'مهمة الخبير الأولى: قبول المهمة والإفصاح وتحديد النطاق'], [2, 'مهمة الخبير الثانية: تقرير الخبرة']], days: 3, weeks: '8' },
   { seq: 6, role: 'tribunal_chair', st: std(7, 8), days: 5, weeks: '9–10' },
@@ -28,7 +28,7 @@ const stagesText = p => p.st.length === 1 ? 'مرحلة واحدة' : p.st.lengt
 const planOf = sq => PLAN.find(p => p.seq === sq);
 const DONE = ['approved', 'approved_with_notes'];
 const STATUS_LABEL = {
-  locked: 'مقفلة', open: 'بانتظار عملك', submitted: 'قيد مراجعة المدرّس',
+  locked: 'مقفلة', open: 'لم تُسلَّم بعد', submitted: 'قيد مراجعة أستاذ المقرر',
   approved: 'مجتازة', approved_with_notes: 'مجتازة مع ملاحظات', returned: 'مطلوب إعادة'
 };
 const STAFF_STATUS_LABEL = { ...STATUS_LABEL, open: 'لم يسلّم', submitted: 'بانتظار مراجعتك', returned: 'في مهلة الإعادة' };
@@ -40,7 +40,7 @@ const marksHtml = (marks) => (marks || []).length ? `<ul class="marks">${marks.m
 const DECISION_LABEL = { approved: 'اجتاز المرحلة', approved_with_notes: 'اجتاز المرحلة مع ملاحظات', returned: 'لم يجتز، ويعيد المرحلة' };
 // درجة واحدة لكل قضية، تُحفظ عند اعتمادها فقط
 const gradeText = a => a.final_score == null ? '' : `${Number(a.final_score)} من ${Number(a.max_score)}`;
-const USER_ROLE_LABEL = { supervisor: 'مشرف', instructor: 'مدرّس', student: 'طالب' };
+const USER_ROLE_LABEL = { supervisor: 'مشرف', instructor: 'أستاذ المقرر', student: 'طالب' };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clean = html => DOMPurify.sanitize(html || '', { USE_PROFILES: { html: true } });
@@ -128,7 +128,7 @@ function renderLogin(msg) {
     '<div class="row" style="margin-top:14px"><button class="btn" id="login">دخول</button><button class="btn ghost" id="go-reg">تسجيل جديد</button></div>' +
     '<p class="small" style="margin-top:14px"><a href="javascript:void 0" id="forgot">نسيت كلمة المرور؟</a></p>' +
     '<p class="small muted" id="msg"></p>' +
-    '<p class="small" style="margin-top:18px;border-top:1px solid var(--line);padding-top:10px"><a href="javascript:void 0" id="staff-link" class="muted">للمدرّسين: أرسل لي رابط الدخول</a></p>' +
+    '<p class="small hidden" id="staff-wrap" style="margin-top:18px;border-top:1px solid var(--line);padding-top:10px"><a href="#/staff" class="muted">دخول أساتذة المقرر لأول مرة</a></p>' +
     '</div>';
   const $msg = document.getElementById('msg');
   $msg.textContent = msg || '';
@@ -139,7 +139,7 @@ function renderLogin(msg) {
     const b = document.getElementById('login'); b.disabled = true;
     const { error } = await sb.auth.signInWithPassword({ email, password });
     b.disabled = false;
-    if (error) $msg.textContent = 'البريد أو كلمة المرور غير صحيحة. وإن لم يكن لك حساب فاضغط «تسجيل جديد».';
+    if (error) $msg.textContent = 'بيانات الدخول غير صحيحة. وإن لم يكن لك حساب فاضغط «تسجيل جديد».';
   };
   document.getElementById('login').onclick = login;
   document.getElementById('pw').onkeydown = e => { if (e.key === 'Enter') login(); };
@@ -148,16 +148,89 @@ function renderLogin(msg) {
     const email = normEmail(document.getElementById('email').value);
     if (!email) { $msg.textContent = 'اكتب بريدك في الخانة أعلاه، ثم اضغط «نسيت كلمة المرور؟».'; return; }
     await sb.rpc('request_password_reset', { p_email: email });
-    $msg.textContent = 'وصل طلبك إلى مدرّس المقرر. وبعد موافقته يصلك على بريدك رابط تختار به كلمة مرور جديدة.';
+    $msg.textContent = 'وصل طلبك إلى أستاذ المقرر. وبعد موافقته يصلك على بريدك رابط تختار به كلمة مرور جديدة.';
   };
-  document.getElementById('staff-link').onclick = async () => {
-    const email = normEmail(document.getElementById('email').value);
-    if (!email) { $msg.textContent = 'اكتب بريدك أولاً، ثم اضغط الرابط.'; return; }
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname + '?setpw=1', shouldCreateUser: false } });
+  getSetting('show_staff_login').then(v => { if (v !== false) document.getElementById('staff-wrap')?.classList.remove('hidden'); });
+}
+
+// ---------------------------------------------------------------- الصفحات العامة
+async function getSetting(key) {
+  const { data } = await sb.from('app_settings').select('value').eq('key', key).maybeSingle();
+  return data ? data.value : null;
+}
+const CONTACT_EMAIL = 'tahkim.trainin@gmail.com';
+function showContact() {
+  const m = document.getElementById('modal');
+  document.getElementById('modal-body').innerHTML = `<h3>للتواصل</h3><p>بريد المنصة:</p><p dir="ltr" style="font-size:17px;font-weight:600">${CONTACT_EMAIL}</p>
+    <p class="small muted">للطلاب: استفسارات القضايا تُكتب داخل المنصة من صفحة المرحلة، لا بالبريد.</p>`;
+  const a = document.getElementById('modal-actions');
+  a.innerHTML = `<a class="btn" href="mailto:${CONTACT_EMAIL}" style="text-decoration:none">فتح البريد</a><button class="btn ghost" data-copy>نسخ العنوان</button><button class="btn ghost" data-no>إغلاق</button>`;
+  m.classList.remove('hidden');
+  a.querySelector('[data-copy]').onclick = async () => { try { await navigator.clipboard.writeText(CONTACT_EMAIL); toast('نُسخ العنوان.'); } catch (_) { toast(CONTACT_EMAIL); } };
+  a.querySelector('[data-no]').onclick = () => m.classList.add('hidden');
+}
+function showSoon() {
+  const m = document.getElementById('modal');
+  document.getElementById('modal-body').innerHTML = '<h3>المحاكاة القضائية</h3><p>المنصة قيد الإعداد، وسيُعلن عن تدشينها قريباً.</p>';
+  const a = document.getElementById('modal-actions');
+  a.innerHTML = '<button class="btn" data-no>حسناً</button>';
+  m.classList.remove('hidden');
+  a.querySelector('[data-no]').onclick = () => m.classList.add('hidden');
+}
+function renderPortal() {
+  if (!ME) $nav.innerHTML = '';
+  $app.innerHTML = `<div class="portal">
+    <h1 class="portal-name">مِنَصَّةُ التَّدْرِيبِ القَانُونِيِّ</h1>
+    <p class="portal-sub">(تدريب تطبيقي على الممارسة القانونية من خلال قضايا ومهام تحاكي الواقع)</p>
+    <div class="portal-cards">
+      <a class="pcard" href="${ME ? '#/' : '#/login'}"><img src="logo.svg" alt="" class="pcard-icon"><span class="pcard-title">المحاكاة التحكيمية</span><span class="pcard-go">دخول</span></a>
+      <a class="pcard soon" href="javascript:void 0" id="soon-card"><span class="pcard-icon ico-court" aria-hidden="true">⚖</span><span class="pcard-title">المحاكاة القضائية</span><span class="pcard-go">قريباً</span></a>
+    </div></div>`;
+  document.getElementById('soon-card').onclick = showSoon;
+}
+function renderPrivacy() {
+  if (!ME) $nav.innerHTML = '';
+  $app.innerHTML = `<div class="card prose" style="max-width:760px;margin:auto">
+    <h1>إشعار الخصوصية</h1>
+    <p>تجمع المنصة من الطالب: اسمه الرباعي، ورقمه الجامعي، وبريده الإلكتروني، وما يكتبه في مراحل القضايا، واستفساراته، وأوقات التسليم ومدة الكتابة.</p>
+    <p>وتُستعمل هذه البيانات لغرض واحد هو تدريب الطالب في المقرر وتقييمه: إسناد القضايا، ومتابعة المهل، والتصحيح، ورصد الدرجات، وإرسال إشعارات المقرر إلى بريده.</p>
+    <p>ولا يطّلع عليها إلا أستاذ مقرر الطالب، ومشرف المنصة. وقد تُعرض أعمال الطلاب على أدوات الذكاء الاصطناعي للمساعدة في إعداد مسودات التقييم، دون الاسم ولا الرقم الجامعي ولا البريد، ويبقى القرار والدرجة لأستاذ المقرر.</p>
+    <p>ولا تُباع البيانات ولا تُنشر، ولا تُستعمل في غير ما ذُكر، وتُحفظ لدى مزوّد استضافة يحميها بالتشفير.</p>
+    <p>وللطالب أن يطلب الاطلاع على بياناته أو تصحيحها أو حذفها بعد انتهاء المقرر، بمراسلة بريد المنصة <span dir="ltr">${CONTACT_EMAIL}</span>.</p>
+    <p class="small muted">تخضع معالجة البيانات لنظام حماية البيانات الشخصية في المملكة العربية السعودية.</p>
+    <p><a href="${ME ? '#/' : '#/login'}">رجوع</a></p></div>`;
+}
+function renderStaffLogin() {
+  $nav.innerHTML = '';
+  $app.innerHTML =
+    '<div class="login card">' +
+    '<h1>دخول أساتذة المقرر</h1>' +
+    '<p class="muted small">هذه الصفحة للدخول أول مرة بعد دعوة المشرف. اكتب اسمك وبريدك، فيصلك رابط تختار به كلمة مرورك، ثم تدخل بعدها من صفحة الدخول المعتادة.</p>' +
+    '<label>الاسم</label><input id="st-name" autocomplete="name">' +
+    '<label>البريد الإلكتروني</label><input id="st-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
+    '<div class="row" style="margin-top:14px"><button class="btn" id="st-go">إرسال رابط الدخول</button><a class="btn ghost" href="#/login" style="text-decoration:none">رجوع</a></div>' +
+    '<p class="small muted" id="msg"></p></div>';
+  const $msg = document.getElementById('msg');
+  document.getElementById('st-go').onclick = async () => {
+    const name = document.getElementById('st-name').value.trim(), email = normEmail(document.getElementById('st-email').value);
+    if (!name || !email.includes('@')) { $msg.textContent = 'اكتب اسمك وبريدك.'; return; }
+    const b = document.getElementById('st-go'); b.disabled = true;
+    const { data: ok } = await sb.rpc('staff_login_check', { p_email: email, p_full_name: name });
+    if (!ok) { b.disabled = false; $msg.textContent = 'هذا البريد غير مسجّل لأستاذ مقرر. تأكد منه، أو راسل مشرف المنصة.'; return; }
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname + '?setpw=1', shouldCreateUser: true, data: { full_name: name } } });
+    b.disabled = false;
     $msg.textContent = error
-      ? (/rate limit/i.test(error.message) ? 'بلغ النظام حد الرسائل المسموح به الآن، فحاول بعد قليل.' : 'تعذّر الإرسال: ' + error.message)
+      ? (/rate limit/i.test(error.message) ? 'بلغت المنصة حد الرسائل المسموح به الآن، فحاول بعد قليل.' : 'تعذّر الإرسال: ' + error.message)
       : 'أُرسل رابط الدخول إلى بريدك. افتحه، ثم اختر كلمة مرورك.';
   };
+}
+// الصفحات التي تُفتح دون دخول
+function publicRoute() {
+  const h = location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (h === 'privacy') return renderPrivacy();
+  if (h === 'staff') return renderStaffLogin();
+  if (h === 'login' || h === 'register') return h === 'register' ? renderRegister() : renderLogin();
+  return renderPortal();
 }
 
 function renderRegister() {
@@ -165,13 +238,13 @@ function renderRegister() {
   $app.innerHTML =
     '<div class="login card" style="max-width:480px">' +
     '<h1>تسجيل طالب جديد</h1>' +
-    '<p class="muted small">التسجيل مرة واحدة فقط، ويدخل الطالب الفصل بعد موافقة المدرّس.</p>' +
+    '<p class="muted small">التسجيل مرة واحدة فقط، ويدخل الطالب الشعبة بعد موافقة أستاذ المقرر.</p>' +
     '<label>الاسم الرباعي</label><input id="r-name" autocomplete="name">' +
     '<label>الرقم الجامعي</label><input id="r-uid" dir="ltr" inputmode="numeric">' +
     '<label>البريد الإلكتروني</label><input id="r-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
     '<label>كلمة المرور (8 أحرف على الأقل)</label><input id="r-pw1" type="password" dir="ltr" autocomplete="new-password">' +
     '<label>أعد كتابة كلمة المرور</label><input id="r-pw2" type="password" dir="ltr" autocomplete="new-password">' +
-    '<label>رمز الفصل</label><input id="r-code" dir="ltr" style="text-transform:uppercase;letter-spacing:3px" maxlength="10">' +
+    '<label>رمز الشعبة</label><input id="r-code" dir="ltr" style="text-transform:uppercase;letter-spacing:3px" maxlength="10">' +
     '<div class="row" style="margin-top:14px"><button class="btn" id="r-go">تسجيل</button><button class="btn ghost" id="r-back">لديّ حساب</button></div>' +
     '<p class="small muted" id="msg"></p></div>';
   const $msg = document.getElementById('msg');
@@ -188,15 +261,15 @@ function renderRegister() {
     const b = document.getElementById('r-go'); b.disabled = true;
     try {
       const { data: title } = await sb.rpc('check_join_code', { p_code: code });
-      if (!title) { $msg.textContent = 'رمز الفصل غير صحيح، أو أن التسجيل فيه مغلق. تأكد منه من المدرّس.'; b.disabled = false; return; }
+      if (!title) { $msg.textContent = 'رمز الشعبة غير صحيح، أو أن التسجيل فيها مغلق. تأكد منه من أستاذ المقرر.'; b.disabled = false; return; }
       const { data, error } = await sb.auth.signUp({ email, password: p1, options: { data: { full_name: name, password_set: true } } });
       if (error) {
         $msg.textContent = /registered|exists/i.test(error.message)
-          ? 'هذا البريد مسجّل من قبل. ادخل من صفحة الدخول، ثم أضف رمز الفصل من صفحتك.'
+          ? 'هذا البريد مسجّل من قبل. ادخل من صفحة الدخول، ثم أضف رمز الشعبة من صفحتك.'
           : 'تعذّر التسجيل: ' + error.message;
         b.disabled = false; return;
       }
-      if (!data.session) { $msg.textContent = 'تعذّر إكمال التسجيل الآن، فراجع المدرّس.'; b.disabled = false; return; }
+      if (!data.session) { $msg.textContent = 'تعذّر إكمال التسجيل الآن، فراجع أستاذ المقرر.'; b.disabled = false; return; }
       const { error: e2 } = await sb.rpc('request_join', { p_code: code, p_full_name: name, p_university_id: uid });
       if (e2) { $msg.textContent = 'أُنشئ حسابك، لكن تعذّر إرسال طلب الانضمام: ' + e2.message; b.disabled = false; return; }
       toast('أُرسل طلب انضمامك إلى «' + title + '».');
@@ -212,14 +285,14 @@ function renderSetPassword() {
     '<h1>اختر كلمة المرور</h1>' +
     '<p class="muted">ستدخل بها بعد اليوم مع بريدك من صفحة الدخول، دون حاجة إلى رابط.</p>' +
     '<label>كلمة المرور (8 أحرف على الأقل)</label><input id="pw1" type="password" dir="ltr" autocomplete="new-password">' +
-    '<label>أعد كتابتها</label><input id="pw2" type="password" dir="ltr" autocomplete="new-password">' +
+    '<label>أعد كتابة كلمة المرور</label><input id="pw2" type="password" dir="ltr" autocomplete="new-password">' +
     '<div class="row" style="margin-top:14px"><button class="btn" id="setpw">حفظ والدخول</button></div>' +
     '<p class="small muted" id="msg"></p></div>';
   const $msg = document.getElementById('msg');
   document.getElementById('setpw').onclick = async () => {
     const p1 = document.getElementById('pw1').value, p2 = document.getElementById('pw2').value;
     if (p1.length < 8) { $msg.textContent = 'كلمة المرور قصيرة، اجعلها 8 أحرف على الأقل.'; return; }
-    if (p1 !== p2) { $msg.textContent = 'الكلمتان غير متطابقتين.'; return; }
+    if (p1 !== p2) { $msg.textContent = 'كلمتا المرور غير متطابقتين.'; return; }
     const { error } = await sb.auth.updateUser({ password: p1, data: { password_set: true } });
     if (error) { $msg.textContent = 'تعذّر الحفظ: ' + error.message; return; }
     history.replaceState(null, '', location.pathname);
@@ -233,10 +306,10 @@ async function renderJoinBox() {
   let html = '<div id="joinbox">';
   reqs.forEach(r => {
     html += r.status === 'pending'
-      ? '<div class="card"><span class="badge b-submitted">بانتظار الموافقة</span> طلب انضمامك إلى الفصل وصل إلى المدرّس في ' + dual(r.created_at) + '، وتظهر قضاياك هنا بعد موافقته.</div>'
-      : '<div class="card"><span class="badge b-late">لم يُقبل</span> لم يوافق المدرّس على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
+      ? '<div class="card"><span class="badge b-submitted">بانتظار الموافقة</span> طلب انضمامك إلى الشعبة وصل إلى أستاذ المقرر في ' + dual(r.created_at) + '، وتظهر قضاياك هنا بعد موافقته.</div>'
+      : '<div class="card"><span class="badge b-late">لم يُقبل</span> لم يوافق أستاذ المقرر على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
   });
-  html += '<details class="card"><summary>الانضمام إلى فصل آخر برمز الفصل</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الفصل"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
+  html += '<details class="card"><summary>الانضمام إلى شعبة أخرى برمز الشعبة</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الشعبة"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
   html += '</div>';
   const old = document.getElementById('joinbox'); if (old) old.remove();
   $app.insertAdjacentHTML('beforeend', html);
@@ -257,7 +330,7 @@ function renderNav() {
   const link = (href, label) => `<a href="${href}" class="${h === href || (href !== '#/' && h.startsWith(href)) ? 'on' : ''}">${label}</a>`;
   let html = '';
   if (ME.role === 'student') html += link('#/', 'قضاياي');
-  if (isStaff()) html += link('#/', 'فصولي') + link('#/bank', 'بنك القضايا');
+  if (isStaff()) html += link('#/', 'شُعَبي') + link('#/bank', 'بنك القضايا');
   if (ME.role === 'supervisor') html += link('#/admin', 'لوحة المشرف');
   html += `<span class="who">${esc(ME.full_name || ME.email)} · ${USER_ROLE_LABEL[ME.role]}</span><button id="logout">خروج</button>`;
   $nav.innerHTML = html;
@@ -266,10 +339,12 @@ function renderNav() {
 
 // ---------------------------------------------------------------- الموجّه
 async function route() {
-  if (!ME) return;
+  if (!ME) return publicRoute();
   renderNav();
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
   try {
+    if (parts[0] === 'portal') return renderPortal();
+    if (parts[0] === 'privacy') return renderPrivacy();
     if (parts[0] === 'case') return await studentCase(parts[1]);
     if (parts[0] === 'section' && isStaff()) return await sectionPage(parts[1], parts[2] || 'matrix');
     if (parts[0] === 'plan' && isStaff() && planOf(Number(parts[2]))) return await casePage(parts[1], parts[2], parts[3]);
@@ -293,7 +368,7 @@ window.addEventListener('hashchange', async () => {
 
 // ================================================================ الطالب
 async function studentHome() {
-  const asg = await q(sb.from('case_assignments').select('id,title,role,sequence,section_id,final_score,max_score,sections(title)').eq('student_id', ME.id).order('sequence'));
+  const asg = await q(sb.from('case_assignments').select('id,title,role,sequence,section_id,final_score,max_score,sections(title,show_map)').eq('student_id', ME.id).order('sequence'));
   const ids = asg.map(a => a.id);
   const stages = ids.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at,opened_at').in('assignment_id', ids).order('stage_no')) : [];
   const reviews = await q(sb.from('reviews').select('feedback,decision,released_at,submissions(stage_id)').eq('released', true).order('released_at', { ascending: false }).limit(1));
@@ -301,7 +376,7 @@ async function studentHome() {
 
   let top = '<div class="kpi">';
   top += `<div class="card"><span class="muted small">أقرب موعد تسليم</span><b style="font-size:16px">${upcoming ? dual(upcoming.due_at, true) : 'لا يوجد'}</b></div>`;
-  top += `<div class="card"><span class="muted small">آخر ملاحظة من المدرّس</span><div>${reviews[0] ? esc((reviews[0].feedback || '').slice(0, 140)) || badge(reviews[0].decision, DECISION_LABEL) : '<span class="muted">لا توجد بعد</span>'}</div></div>`;
+  top += `<div class="card"><span class="muted small">آخر ملاحظة من أستاذ المقرر</span><div>${reviews[0] ? esc((reviews[0].feedback || '').slice(0, 140)) || badge(reviews[0].decision, DECISION_LABEL) : '<span class="muted">لا توجد بعد</span>'}</div></div>`;
   top += '</div>';
 
   const cards = asg.map(a => {
@@ -316,10 +391,24 @@ async function studentHome() {
     </a>`;
   }).join('');
 
-  $app.innerHTML = `<h1>قضاياي</h1>${top}<h2>القضايا المسندة إليك</h2>
+  const mySecs = await q(sb.from('sections').select('id,show_map'));
+  const map = mySecs.some(x => x.show_map) ? studentMap(asg, stages) : '';
+  $app.innerHTML = `<h1>قضاياي</h1>${top}${map}<h2>القضايا المسندة إليك</h2>
     ${asg.length ? `<div class="grid">${cards}</div>` : '<div class="card muted">لم تُسند إليك قضية بعد.</div>'}`;
   await renderJoinBox();
   tickCountdowns();
+}
+
+// خريطة القضايا: رقم القضية ودورها وموضع الطالب منها فقط
+function studentMap(asg, stages) {
+  const cells = PLAN.map(p => {
+    const a = asg.find(x => x.sequence === p.seq);
+    const st = a ? stages.filter(s => s.assignment_id === a.id) : [];
+    const done = a && st.length && st.every(s => DONE.includes(s.status));
+    const cls = done ? 'done' : a ? 'now' : '';
+    return `<li class="${cls}"><span class="n">${done ? '✓' : p.seq}</span><span class="t">القضية ${p.seq}</span><span class="r">${esc(ROLE_LABEL[p.role])}</span></li>`;
+  }).join('');
+  return `<div class="card"><strong>خريطة القضايا</strong><ol class="cmap">${cells}</ol></div>`;
 }
 
 async function studentCase(id) {
@@ -341,7 +430,7 @@ async function studentCase(id) {
       const r = revs.find(r => r.submission_id === x.id);
       return `<details class="doc"><summary>تسليمك — النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? '<span class="badge b-late">متأخر</span>' : ''}</summary>
         <div class="rendered">${clean(x.body)}</div>
-        ${r ? `<div class="feedback ${r.decision === 'returned' ? 'returned' : ''}"><strong>قرار المدرّس: ${esc(DECISION_LABEL[r.decision])}</strong>${marksHtml(r.criteria_marks)}<div style="white-space:pre-wrap">${esc(r.feedback || '')}</div></div>` : ''}
+        ${r ? `<div class="feedback ${r.decision === 'returned' ? 'returned' : ''}"><strong>قرار أستاذ المقرر: ${esc(DECISION_LABEL[r.decision])}</strong>${marksHtml(r.criteria_marks)}<div style="white-space:pre-wrap">${esc(r.feedback || '')}</div></div>` : ''}
       </details>`;
     }).join('');
     const canWrite = ['open', 'returned'].includes(s.status);
@@ -385,12 +474,12 @@ async function studentCase(id) {
     </section>
     <section data-pane="stages" class="hidden">${stageHtml}${locked > 0 ? `<div class="card muted">تبقّى ${locked} من المراحل، تُفتح بعد اجتياز ما قبلها.</div>` : ''}</section>
     <section data-pane="ask" class="hidden">
-      <div class="card"><h3 style="margin-top:0">استفسار جديد للمدرّس</h3>
+      <div class="card"><h3 style="margin-top:0">استفسار جديد لأستاذ المقرر</h3>
         <label>المرحلة (اختياري)</label><select id="iq-stage"><option value="">عام</option>${stages.map(s => `<option value="${s.stage_no}">المرحلة ${s.stage_no}</option>`).join('')}</select>
         <label>نص الاستفسار</label><textarea id="iq-text"></textarea>
         <div class="row" style="margin-top:10px"><button class="btn" id="iq-send">إرسال</button></div></div>
       ${inq.map(i => `<div class="card"><div class="small muted">${dual(i.created_at, true)}${i.stage_no ? ' · المرحلة ' + i.stage_no : ''}</div><div style="white-space:pre-wrap">${esc(i.question)}</div>
-        ${i.answer ? `<div class="feedback"><strong>ردّ المدرّس</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : '<div class="small muted">لم يُردّ بعد.</div>'}</div>`).join('')}
+        ${i.answer ? `<div class="feedback"><strong>جواب أستاذ المقرر</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : '<div class="small muted">لم يُردّ بعد.</div>'}</div>`).join('')}
     </section>`;
 
   // التبويبات
@@ -443,7 +532,7 @@ async function studentCase(id) {
   $app.querySelectorAll('[data-submit]').forEach(b => b.onclick = async () => {
     const ed = $app.querySelector(`.editor[data-stage="${b.dataset.submit}"]`);
     if (!ed.innerText.trim()) return toast('لا يمكن تسليم عمل فارغ.');
-    if (!await ask('<h3>تسليم المرحلة</h3><p>بعد التسليم لا يمكنك التعديل إلا إذا طلب المدرّس الإعادة. هل تريد التسليم الآن؟</p>', 'سلّم')) return;
+    if (!await ask('<h3>تسليم المرحلة</h3><p>بعد التسليم لا يمكنك التعديل إلا إذا طلب أستاذ المقرر الإعادة. هل تريد التسليم الآن؟</p>', 'تسليم')) return;
     b.disabled = true;
     try {
       await q(sb.rpc('submit_stage', { p_stage: b.dataset.submit, p_body: ed.innerHTML, p_pasted: ed._pasted(), p_active_delta: ed._pending || 0 }));
@@ -463,26 +552,26 @@ async function studentCase(id) {
   };
 }
 
-// ================================================================ المدرّس
+// ================================================================ أستاذ المقرر
 async function staffHome() {
   let qq = sb.from('sections').select('*').order('starts_on', { ascending: false });
   if (ME.role !== 'supervisor') qq = qq.or(`instructor_id.eq.${ME.id},co_instructor_id.eq.${ME.id}`);
   const secs = await q(qq);
   const today = new Date().toISOString().slice(0, 10);
-  $app.innerHTML = `<h1>فصولي</h1>
+  $app.innerHTML = `<h1>شُعَبي</h1>
     <div class="grid">${secs.map(s => `<a class="card" href="#/section/${s.id}" style="display:block;text-decoration:none;color:inherit">
       <div class="spread"><strong>${esc(s.title)}</strong>${s.ends_on < today ? '<span class="badge b-locked">مؤرشف</span>' : '<span class="badge b-approved">قائم</span>'}</div>
       <div class="small muted">${esc([s.course_code, s.term].filter(Boolean).join(' · '))}</div>
-      <div class="small">من ${dual(s.starts_on)} إلى ${dual(s.ends_on)}</div></a>`).join('') || '<div class="card muted">لا توجد فصول بعد.</div>'}</div>
-    <div class="card"><h2 style="margin-top:0">إنشاء فصل جديد</h2>
+      <div class="small">من ${dual(s.starts_on)} إلى ${dual(s.ends_on)}</div></a>`).join('') || '<div class="card muted">لا توجد شعب بعد.</div>'}</div>
+    <div class="card"><h2 style="margin-top:0">إنشاء شعبة جديدة</h2>
       <div class="grid">
-        <div><label>اسم الفصل</label><input id="s-title" placeholder="التدريب الميداني في التحكيم — الشعبة 1"></div>
+        <div><label>اسم الشعبة</label><input id="s-title" placeholder="التدريب الميداني في التحكيم — الشعبة 1"></div>
         <div><label>اسم المقرر ورمزه</label><input id="s-code" placeholder="قضا 0000"></div>
         <div><label>الفصل الدراسي</label><input id="s-term" placeholder="الفصل الثاني 1448هـ"></div>
         <div><label>تاريخ البداية</label><input id="s-start" type="date"></div>
         <div><label>تاريخ النهاية</label><input id="s-end" type="date"></div>
       </div>
-      <div class="row" style="margin-top:12px"><button class="btn" id="s-create">إنشاء الفصل</button></div></div>`;
+      <div class="row" style="margin-top:12px"><button class="btn" id="s-create">إنشاء الشعبة</button></div></div>`;
   document.getElementById('s-create').onclick = async () => {
     const v = id => document.getElementById(id).value.trim();
     if (!v('s-title') || !v('s-start') || !v('s-end')) return toast('أكمل الاسم وتاريخي البداية والنهاية.');
@@ -503,8 +592,8 @@ async function sectionData(id) {
 
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
-  const tabs = [['matrix', 'مصفوفة الفصل'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'إسناد قضية'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
-  const head = `<p class="small"><a href="#/">← فصولي</a></p><h1>${esc(sec.title)}</h1>
+  const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'إسناد قضية'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
+  const head = `<p class="small"><a href="#/">← شُعَبي</a></p><h1>${esc(sec.title)}</h1>
     <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
   const name = sid => { const m = members.find(m => m.student_id === sid); return m?.profiles?.full_name || m?.profiles?.email || '—'; };
@@ -540,10 +629,10 @@ async function sectionPage(id, tab) {
     }).join('');
     const legend = ['locked', 'open', 'submitted', 'approved', 'returned'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
     const temps = present ? [] : await q(sb.from('case_templates').select('id,content'));
-    const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">${weeksText(p)}</div>` : ''}</th>`; };
+    const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب هذه القضية بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">${weeksText(p)}</div>` : ''}</th>`; };
     $app.innerHTML = (present ? `<h1>${esc(sec.title)}</h1>` : head) + `
       <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span> &nbsp; <span class="small"><span class="dot d-approved rs"></span> مرّت بإعادة</span></div>
-      <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات</button>`}</div></div>
+      <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات (Excel)</button>`}</div></div>
       <div class="card" style="overflow:auto;padding:0;margin-top:12px"><table class="matrix"><tr><th>الطالب</th>${seqs.map(th).join('')}</tr>${rows || `<tr><td colspan="${seqs.length + 1}" class="muted">لا طلاب بعد.</td></tr>`}</table></div>`;
     const nb = document.getElementById('names');
     if (nb) nb.onclick = () => { sectionPage._names = !sectionPage._names; sectionPage(id, 'present'); };
@@ -572,14 +661,17 @@ async function sectionPage(id, tab) {
     const reqs = await q(sb.from('join_requests').select('*').eq('section_id', id).order('created_at'));
     const resets = await q(sb.from('password_reset_requests').select('*').eq('section_id', id).eq('status', 'pending').order('created_at'));
     const pending = reqs.filter(r => r.status === 'pending');
-    // القضايا المكتملة من خطة الفصل، لزر «فتح كل القضايا»
+    // القضايا المكتملة من خطة الشعبة، لزر «فتح كل القضايا»
     const allTemps = await q(sb.from('case_templates').select('id,content').order('created_at'));
     const openPlan = PLAN.map(p => ({ seq: p.seq, role: p.role, template: allTemps.find(t => t.content?.role === p.role && caseReady(t.content))?.id })).filter(p => p.template);
     let h = head;
-    h += '<div class="card"><div class="spread"><div><span class="muted small">رمز الفصل</span><div style="font-size:28px;font-weight:700;letter-spacing:6px" dir="ltr">' + esc(sec.join_code) + '</div></div>' +
+    h += '<div class="card"><div class="spread"><div><span class="muted small">رمز الشعبة</span><div style="font-size:28px;font-weight:700;letter-spacing:6px" dir="ltr">' + esc(sec.join_code) + '</div></div>' +
       '<div class="row">' + (sec.join_open ? '<span class="badge b-approved">التسجيل مفتوح</span>' : '<span class="badge b-locked">التسجيل مغلق</span>') +
       '<button class="btn ghost" id="j-toggle">' + (sec.join_open ? 'إيقاف التسجيل' : 'فتح التسجيل') + '</button><button class="btn ghost" id="j-regen">تغيير الرمز</button></div></div>' +
-      '<p class="small muted" style="margin-bottom:0">أرسل للطلاب: افتحوا tahkim-sim.github.io، واضغطوا «تسجيل جديد»، واكتبوا رمز الفصل ' + esc(sec.join_code) + '.</p></div>';
+      '<p class="small muted" style="margin-bottom:0">أرسل للطلاب: افتحوا tahkim-sim.github.io، واضغطوا «تسجيل جديد»، واكتبوا رمز الشعبة ' + esc(sec.join_code) + '.</p></div>';
+    h += '<div class="card"><div class="spread"><div><strong>خريطة القضايا عند الطلاب</strong><div class="small muted">تُظهر للطالب أرقام القضايا السبع وأدوارها وموضعه منها، دون أي تفاصيل أخرى.</div></div>' +
+      '<div class="row">' + (sec.show_map ? '<span class="badge b-approved">ظاهرة</span>' : '<span class="badge b-locked">مخفية</span>') +
+      '<button class="btn ghost" id="map-toggle">' + (sec.show_map ? 'إخفاء الخريطة' : 'إظهار الخريطة') + '</button></div></div></div>';
     h += '<h2>طلبات الانضمام' + (pending.length ? ' (' + pending.length + ')' : '') + '</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>التاريخ</th><th></th></tr>';
     h += pending.map(r => '<tr><td>' + esc(r.full_name) + '</td><td dir="ltr">' + esc(r.university_id) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-approve="' + r.id + '">قبول</button><button class="btn ghost" data-reject="' + r.id + '">رفض</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلبات جديدة.</td></tr>';
     h += '</table></div>';
@@ -588,14 +680,15 @@ async function sectionPage(id, tab) {
       h += resets.map(r => '<tr><td>' + esc(name(r.student_id)) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-reset-ok="' + r.id + '">إرسال رابط كلمة مرور جديدة</button><button class="btn ghost" data-reset-no="' + r.id + '">رفض</button></div></td></tr>').join('');
       h += '</table></div>';
     }
-    h += '<h2>طلاب الفصل (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الفصل حتى</th>' : '') + '<th></th></tr>';
+    h += '<h2>طلاب الشعبة (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الشعبة حتى</th>' : '') + '<th></th></tr>';
     h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
-      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الفصل</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
+      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الشعبة</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
     h += '</table></div>';
     $app.innerHTML = h;
+    document.getElementById('map-toggle').onclick = async () => { try { await q(sb.from('sections').update({ show_map: !sec.show_map }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
     document.getElementById('j-toggle').onclick = async () => { try { await q(sb.from('sections').update({ join_open: !sec.join_open }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
     document.getElementById('j-regen').onclick = async () => {
-      if (!await ask('<h3>تغيير رمز الفصل</h3><p>لن يعمل الرمز القديم بعد التغيير. ولا يتأثر الطلاب المسجلون.</p>', 'تغيير')) return;
+      if (!await ask('<h3>تغيير رمز الشعبة</h3><p>لن يعمل الرمز القديم بعد التغيير. ولا يتأثر الطلاب المسجلون.</p>', 'تغيير')) return;
       try { await q(sb.rpc('regenerate_join_code', { p_section: id })); sectionPage(id, 'students'); } catch (e) { fail(e); }
     };
     $app.querySelectorAll('[data-approve]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_join', { p_request: b.dataset.approve, p_approve: true })); toast('قُبل الطالب.'); sectionPage(id, 'students'); } catch (e) { fail(e); } });
@@ -618,8 +711,8 @@ async function sectionPage(id, tab) {
       try { await q(sb.rpc('close_all_cases', { p_section: id, p_student: b.dataset.closeall })); toast('أُغلقت القضايا.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
     });
     $app.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
-      if (!await ask('<h3>إزالة الطالب من الفصل</h3><p>لن يرى الطالب قضايا هذا الفصل بعد الإزالة، وتبقى أعماله محفوظة. ويستطيع أن يطلب الانضمام من جديد برمز الفصل.</p>', 'إزالة', true)) return;
-      try { await q(sb.rpc('remove_member', { p_section: id, p_student: b.dataset.remove })); toast('أُزيل الطالب من الفصل.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
+      if (!await ask('<h3>إزالة الطالب من الشعبة</h3><p>لن يرى الطالب قضايا هذه الشعبة بعد الإزالة، وتبقى أعماله محفوظة. ويستطيع أن يطلب الانضمام من جديد برمز الشعبة.</p>', 'إزالة', true)) return;
+      try { await q(sb.rpc('remove_member', { p_section: id, p_student: b.dataset.remove })); toast('أُزيل الطالب من الشعبة.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
     });
     $app.querySelectorAll('[data-reopen]').forEach(inp => inp.onchange = async () => {
       try { await q(sb.from('section_members').update({ reopened_until: inp.value || null }).eq('section_id', id).eq('student_id', inp.dataset.reopen)); toast('حُفظ.'); } catch (e) { fail(e); }
@@ -640,7 +733,7 @@ async function sectionPage(id, tab) {
         <label>القضية</label><select id="as-t">${temps.map(tOpt).join('')}</select>
         <div id="as-hint" class="small muted"></div>
         <div class="grid">
-          <div><label>رقم القضية في خطة الفصل</label><select id="as-seq">${PLAN.map(p => `<option value="${p.seq}" ${p.seq === nextSeq ? 'selected' : ''}>${done(p.seq) ? '✓ ' : ''}القضية ${p.seq}: ${ROLE_LABEL[p.role]} (${stagesText(p)}، ${weeksText(p)})</option>`).join('')}</select></div>
+          <div><label>رقم القضية في خطة الشعبة</label><select id="as-seq">${PLAN.map(p => `<option value="${p.seq}" ${p.seq === nextSeq ? 'selected' : ''}>${done(p.seq) ? '✓ ' : ''}القضية ${p.seq}: ${ROLE_LABEL[p.role]} (${stagesText(p)}، ${weeksText(p)})</option>`).join('')}</select></div>
           <div><label>تاريخ فتح المرحلة الأولى</label><input id="as-start" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
           <div><label>الدرجة العظمى للقضية</label><input id="as-max" type="number" min="1" value="10"></div>
         </div>
@@ -662,7 +755,7 @@ async function sectionPage(id, tab) {
         const hasS = asg.find(a => a.student_id === m.student_id && a.sequence === sq);
         const note = hasT ? 'أخذ هذه القضية من قبل' : hasS ? `لديه القضية ${sq}: ${esc(hasS.title)}` : '';
         return `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" value="${m.student_id}" ${note ? '' : 'checked'} style="width:auto"> ${esc(m.profiles?.full_name || m.profiles?.email)}${note ? ` <span class="badge b-returned">${note}</span>` : ''}</label>`;
-      }).join('') || '<span class="muted">لا طلاب في الفصل بعد.</span>';
+      }).join('') || '<span class="muted">لا طلاب في الشعبة بعد.</span>';
     };
     tsel.onchange = sync; ssel.onchange = sync; rsel.onchange = sync;
     document.getElementById('as-chg').onclick = () => { document.getElementById('as-rolebox').style.display = 'block'; };
@@ -677,7 +770,7 @@ async function sectionPage(id, tab) {
       const start = new Date(document.getElementById('as-start').value + 'T08:00:00');
       const dup = studs.filter(sid => asg.some(a => a.student_id === sid && (a.template_id === t.id || a.sequence === seq)));
       const warn = dup.length ? `<p style="color:var(--bad)">تنبيه: ${dup.length} من الطلاب المختارين أخذوا هذه القضية أو لديهم القضية ${seq} من قبل: ${esc(dup.map(name).join('، '))}.</p>` : '';
-      if (!await ask(`<h3>إسناد «${esc(t.title)}»</h3><p>إلى ${studs.length} من الطلاب، القضية ${seq} في خطة الفصل، بدور ${esc(ROLE_LABEL[role])}.</p>${warn}`, 'إسناد')) return;
+      if (!await ask(`<h3>إسناد «${esc(t.title)}»</h3><p>إلى ${studs.length} من الطلاب، القضية ${seq} في خطة الشعبة، بدور ${esc(ROLE_LABEL[role])}.</p>${warn}`, 'إسناد')) return;
       try {
         for (const sid of studs) await assignCase(id, sid, t, role, seq, start, max);
         toast('تم الإسناد.'); location.hash = `#/section/${id}/matrix`;
@@ -701,7 +794,7 @@ async function sectionPage(id, tab) {
   if (tab === 'claude') {
     $app.innerHTML = head + `
       <div class="card"><h2 style="margin-top:0">١. تصدير التسليمات لمراجعة Claude</h2>
-        <p class="small muted">ينزّل ملفاً بكل تسليم بانتظار المراجعة، مع مهمة المرحلة ومعاييرها وفخاخ القضية. أحضر الملف إلى محادثة Claude واطلب مسودات التقييم.</p>
+        <p class="small muted">ينزّل ملفاً بكل تسليم بانتظار المراجعة، مع مهمة المرحلة ومعاييرها والمسائل الدقيقة في القضية. أحضر الملف إلى محادثة Claude واطلب مسودات التقييم.</p>
         <button class="btn" id="cl-export">تنزيل ملف التسليمات</button></div>
       <div class="card"><h2 style="margin-top:0">٢. استيراد مسودات التقييم</h2>
         <p class="small muted">الصق هنا النص الذي يعيده Claude. تدخل المسودات إلى صفحة كل تسليم، ولا يراها الطالب حتى تعتمدها.</p>
@@ -719,12 +812,12 @@ async function sectionPage(id, tab) {
           const sub = subs.filter(x => x.stage_id === s.id).sort((a, b) => b.version - a.version)[0];
           const a = asg.find(a => a.id === s.assignment_id);
           const tmp = document.createElement('div'); tmp.innerHTML = clean(sub.body);
-          return { submission_id: sub.id, student: name(a.student_id), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
+          return { submission_id: sub.id, student_ref: 'S-' + a.student_id.slice(0, 6), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
             task: s.task, criteria: s.criteria, version: sub.version, is_late: sub.is_late, paste_ratio: metrics.find(m => m.submission_id === sub.id)?.paste_ratio, active_minutes: Math.round((metrics.find(m => m.submission_id === sub.id)?.active_seconds || 0) / 60),
             answer_text: tmp.innerText, case_keys: keys.find(k => k.assignment_id === s.assignment_id)?.content };
         });
         download(`tasleemat-${sec.title}-${new Date().toISOString().slice(0, 10)}.json`, {
-          instructions: 'راجع كل تسليم على معايير مرحلته وفخاخ القضية، وأعد مصفوفة JSON بالصيغة: [{"submission_id":"...","decision":"approved|approved_with_notes|returned","criteria_marks":[{"text":"نص المعيار","met":true,"note":"..."}],"feedback":"..."}]، ويكون في criteria_marks عنصر لكل معيار في criteria بالترتيب نفسه',
+          instructions: 'راجع كل تسليم على معايير مرحلته والمسائل الدقيقة في القضية، وأعد مصفوفة JSON بالصيغة: [{"submission_id":"...","decision":"approved|approved_with_notes|returned","criteria_marks":[{"text":"نص المعيار","met":true,"note":"..."}],"feedback":"..."}]، ويكون في criteria_marks عنصر لكل معيار في criteria بالترتيب نفسه',
           items });
       } catch (e) { fail(e); }
     };
@@ -739,7 +832,7 @@ async function sectionPage(id, tab) {
   }
 }
 
-// ================================================================ قضايا خطة الفصل: معاينة وتعديل قبل الإسناد
+// ================================================================ قضايا خطة الشعبة: معاينة وتعديل قبل الإسناد
 const ORD = ['', 'الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة'];
 const caseReady = c => !!(c?.student_content?.facts_html && (c.stages || []).length && c.stages.every(s => s.task));
 const EDIT = { dirty: false, hash: '' };
@@ -790,8 +883,8 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
   const see = '<span class="vis-chip">يراه الطالب</span>', only = '<span class="so-chip">يظهر لك فقط</span>';
   const traps = c.keys.traps || [];
   const trapHtml = editing
-    ? traps.map((x, i) => `<div class="mark-row"><div class="grid">${text(`keys.traps.${i}.stage`, 'المرحلة')}${text(`keys.traps.${i}.basis`, 'السند')}${text(`keys.traps.${i}.trap`, 'الفخ')}${text(`keys.traps.${i}.answer`, 'وجه الصواب')}</div><button type="button" class="linkish" data-del="keys.traps.${i}">حذف الفخ</button></div>`).join('') + '<button type="button" class="linkish" data-add="keys.traps">+ إضافة فخ</button>'
-    : traps.length ? `<table><tr><th>المرحلة</th><th>الفخ</th><th>وجه الصواب</th><th>السند</th></tr>${traps.map(x => `<tr><td>${esc(x.stage)}</td><td>${esc(x.trap)}</td><td>${esc(x.answer)}</td><td>${esc(x.basis)}</td></tr>`).join('')}</table>` : none;
+    ? traps.map((x, i) => `<div class="mark-row"><div class="grid">${text(`keys.traps.${i}.stage`, 'المرحلة')}${text(`keys.traps.${i}.basis`, 'السند')}${text(`keys.traps.${i}.trap`, 'المسألة الدقيقة')}${text(`keys.traps.${i}.answer`, 'وجه الصواب')}</div><button type="button" class="linkish" data-del="keys.traps.${i}">حذف المسألة</button></div>`).join('') + '<button type="button" class="linkish" data-add="keys.traps">+ إضافة مسألة دقيقة</button>'
+    : traps.length ? `<table><tr><th>المرحلة</th><th>المسألة الدقيقة</th><th>وجه الصواب</th><th>السند</th></tr>${traps.map(x => `<tr><td>${esc(x.stage)}</td><td>${esc(x.trap)}</td><td>${esc(x.answer)}</td><td>${esc(x.basis)}</td></tr>`).join('')}</table>` : none;
   const given = asg.filter(a => a.template_id === t.id);
   const who = a => { const m = members.find(m => m.student_id === a.student_id); return esc(m?.profiles?.full_name || m?.profiles?.email || '—'); };
   const bar = editing ? '<div class="row"><button class="btn" data-save>حفظ التعديلات</button><button class="btn ghost" data-cancel>إلغاء</button></div>'
@@ -799,7 +892,7 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
   $app.innerHTML = head + `
     ${temps.length > 1 && !editing ? `<div class="card"><strong>القضايا المعدّة لهذا الدور</strong>${temps.map(x => `<div>${x.id === t.id ? '◂ ' + esc(x.title) : `<a href="${base}/${x.id}">${esc(x.title)}</a>`}</div>`).join('')}</div>` : ''}
     <div class="card"><div class="spread">${editing ? `<div style="flex:1">${text('title', 'عنوان القضية')}</div>` : `<h2 style="margin:0">${esc(t.title)}</h2>`}${caseReady(c) ? '' : '<span class="badge b-submitted">غير مكتملة</span>'}</div>
-      ${given.length ? `<p class="small">أُسندت إلى: ${given.map(a => `<a href="#/assignment/${a.id}">${who(a)}</a>`).join('، ')}. لكل طالب نسخة مستقلة، فالتعديل هنا يسري على من تُسند إليه لاحقاً، أما نسخة من أُسندت إليه فتُعدّل من صفحته.</p>` : '<p class="small muted">لم تُسند إلى أي طالب في هذا الفصل، ولا يراها الطلاب.</p>'}
+      ${given.length ? `<p class="small">أُسندت إلى: ${given.map(a => `<a href="#/assignment/${a.id}">${who(a)}</a>`).join('، ')}. لكل طالب نسخة مستقلة، فالتعديل هنا يسري على من تُسند إليه لاحقاً، أما نسخة من أُسندت إليه فتُعدّل من صفحته.</p>` : '<p class="small muted">لم تُسند بعد إلى أي طالب في هذه الشعبة، ولا يراها الطلاب.</p>'}
       <div style="margin-top:10px">${bar}</div></div>
     <div class="card"><h2 style="margin-top:0">الوقائع ${see}</h2>${html('student_content.facts_html')}<h2>المستندات ${see}</h2>${docs('student_content.documents')}</div>
     ${(c.stages || []).map((s, i) => `<div class="card"><h2 style="margin-top:0">المرحلة ${esc(s.no || i + 1)}: ${esc(s.title)}</h2>
@@ -807,8 +900,8 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
       <h3>المطلوب من الطالب ${see}</h3>${html(`stages.${i}.task`)}
       <h3>معايير التقييم ${see}</h3>${lines(`stages.${i}.criteria`)}
       <h3>مستندات المرحلة ${see}</h3>${docs(`stages.${i}.documents`)}
-      <div class="staff-only">${only}<strong>معايير المدرّس التفصيلية</strong>${lines(`keys.stage_criteria.${s.no || i + 1}`)}</div></div>`).join('')}
-    <div class="card staff-only">${only}<h2 style="margin-top:0">الفخاخ</h2>${trapHtml}<h2>الحكم المرجعي</h2>${html('keys.reference_html')}</div>
+      <div class="staff-only">${only}<strong>معايير أستاذ المقرر التفصيلية</strong>${lines(`keys.stage_criteria.${s.no || i + 1}`)}</div></div>`).join('')}
+    <div class="card staff-only">${only}<h2 style="margin-top:0">المسائل الدقيقة</h2>${trapHtml}<h2>الحكم المرجعي</h2>${html('keys.reference_html')}</div>
     ${editing ? `<div class="card">${bar}</div>` : ''}`;
 
   $app.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => casePage(secId, seq, t.id, true));
@@ -834,7 +927,7 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
   });
 }
 
-// إرسال رابط الدخول لطالب: عميل منفصل لا يمسّ جلسة المدرّس
+// إرسال رابط الدخول لطالب: عميل منفصل لا يمسّ جلسة أستاذ المقرر
 const inviteClient = supabase.createClient(window.APP_CONFIG.url, window.APP_CONFIG.key, { auth: { flowType: 'implicit', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'invite-sender' } });
 async function sendInvite(email, full_name = '') {
   email = normEmail(email);
@@ -883,11 +976,11 @@ async function staffAssignment(id) {
         ${(s.criteria || []).length ? `<h3>معايير التقييم <span class="vis-chip">يراها الطالب</span></h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
         ${(s.documents || []).length ? `<h3>مستندات المرحلة <span class="vis-chip">يراها الطالب</span></h3>${s.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}
       </div>
-      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير المدرّس التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>فخاخ هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
+      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير أستاذ المقرر التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>المسائل الدقيقة في هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
       <details style="margin-top:8px"><summary>تعديل المهمة والمعايير وإضافة حدث طارئ</summary>
         <label>المهمة <span class="vis-chip">يراها الطالب</span></label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
         <label>معايير التقييم (كل معيار في سطر) <span class="vis-chip">يراها الطالب</span></label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
-        <div class="staff-only"><span class="so-chip">يظهر لك فقط</span><label>معايير المدرّس التفصيلية (كل معيار في سطر)</label><textarea data-scrit="${s.stage_no}">${esc(((k.stage_criteria || {})[s.stage_no] || []).join('\n'))}</textarea></div>
+        <div class="staff-only"><span class="so-chip">يظهر لك فقط</span><label>معايير أستاذ المقرر التفصيلية (كل معيار في سطر)</label><textarea data-scrit="${s.stage_no}">${esc(((k.stage_criteria || {})[s.stage_no] || []).join('\n'))}</textarea></div>
         <div class="row" style="margin-top:8px"><button class="btn ghost" data-savestage="${s.id}">حفظ تعديل المرحلة</button></div>
         <h3>إضافة حدث طارئ أو طلب إلى هذه المرحلة</h3>
         <input data-evt-title="${s.id}" placeholder="عنوان المستند، مثل: طلب ردّ المحكّم">
@@ -931,8 +1024,8 @@ async function staffAssignment(id) {
     <details class="card"><summary>ملف القضية كما يراه الطالب: الوقائع والمستندات <span class="vis-chip">يراه الطالب</span></summary>
       ${a.student_content?.facts_html ? `<h3>الوقائع</h3>${clean(a.student_content.facts_html)}` : ''}
       ${(a.student_content?.documents || []).length ? `<h3>المستندات</h3>${a.student_content.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}</details>
-    <details class="card staff-only"><summary><span class="so-chip">يظهر لك فقط</span> مفاتيح القضية: الفخاخ والحكم المرجعي</summary>
-      ${(k.traps || []).length ? `<table><tr><th>المرحلة</th><th>الفخ</th><th>وجه الصواب</th><th>السند</th></tr>${k.traps.map(t => `<tr><td>${esc(t.stage)}</td><td>${esc(t.trap)}</td><td>${esc(t.answer)}</td><td>${esc(t.basis)}</td></tr>`).join('')}</table>` : ''}
+    <details class="card staff-only"><summary><span class="so-chip">يظهر لك فقط</span> مفاتيح القضية: المسائل الدقيقة والحكم المرجعي</summary>
+      ${(k.traps || []).length ? `<table><tr><th>المرحلة</th><th>المسألة الدقيقة</th><th>وجه الصواب</th><th>السند</th></tr>${k.traps.map(t => `<tr><td>${esc(t.stage)}</td><td>${esc(t.trap)}</td><td>${esc(t.answer)}</td><td>${esc(t.basis)}</td></tr>`).join('')}</table>` : ''}
       ${k.reference_html ? `<h3>الحكم المرجعي</h3>${clean(k.reference_html)}` : ''}</details>
     ${html}${finalHtml}`;
 
@@ -1041,23 +1134,27 @@ async function adminPage() {
   const secs = await q(sb.from('sections').select('*,profiles!sections_instructor_id_fkey(full_name,email)').order('starts_on', { ascending: false }));
   const students = await q(sb.from('profiles').select('id', { count: 'exact', head: false }).eq('role', 'student'));
   const today = new Date().toISOString().slice(0, 10);
+  const showStaff = (await getSetting('show_staff_login')) !== false;
   $app.innerHTML = `<h1>لوحة المشرف</h1>
-    <div class="kpi"><div class="card"><span class="muted small">المدرّسون</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
-      <div class="card"><span class="muted small">الفصول القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
+    <div class="kpi"><div class="card"><span class="muted small">أساتذة المقرر</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
+      <div class="card"><span class="muted small">الشعب القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
       <div class="card"><span class="muted small">الطلاب</span><b>${students.length}</b></div></div>
-    <h2>المدرّسون</h2>
+    <div class="card"><div class="spread"><div><strong>رابط «دخول أساتذة المقرر لأول مرة» في صفحة الدخول</strong><div class="small muted">يحتاجه أستاذ المقرر المدعو ليختار كلمة مروره أول مرة، ويمكن إخفاؤه بعد دخول الجميع.</div></div>
+      <div class="row">${showStaff ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="staff-toggle">${showStaff ? 'إخفاء الرابط' : 'إظهار الرابط'}</button></div></div></div>
+    <h2>أساتذة المقرر</h2>
     <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>
       ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td></tr>`).join('')}
       ${invites.filter(i => !i.claimed_at).map(i => `<tr><td>${esc(i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td><td><span class="badge b-submitted">دُعي ولم يدخل بعد</span></td></tr>`).join('')}</table></div>
-    <div class="card"><h3 style="margin-top:0">دعوة مدرّس</h3><div class="grid"><div><label>الاسم</label><input id="i-name"></div><div><label>البريد</label><input id="i-email" type="email" dir="ltr"></div>
-      <div><label>الدور</label><select id="i-role"><option value="instructor">مدرّس</option><option value="supervisor">مشرف</option></select></div></div>
+    <div class="card"><h3 style="margin-top:0">دعوة أستاذ مقرر</h3><div class="grid"><div><label>الاسم</label><input id="i-name"></div><div><label>البريد</label><input id="i-email" type="email" dir="ltr"></div>
+      <div><label>الدور</label><select id="i-role"><option value="instructor">أستاذ المقرر</option><option value="supervisor">مشرف</option></select></div></div>
       <div class="row" style="margin-top:10px"><button class="btn" id="i-send">إرسال الدعوة</button></div></div>
-    <h2>الفصول</h2>
-    <div class="card" style="padding:0"><table><tr><th>الفصل</th><th>المدرّس</th><th>المدة</th><th>المدرّس المشارك</th><th></th></tr>
+    <h2>الشعب</h2>
+    <div class="card" style="padding:0"><table><tr><th>الشعبة</th><th>أستاذ المقرر</th><th>المدة</th><th>أستاذ المقرر المشارك</th><th></th></tr>
       ${secs.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.profiles?.full_name || s.profiles?.email || '')}</td><td class="small">${dual(s.starts_on)} — ${dual(s.ends_on)}</td>
         <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
-        <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا فصول.</td></tr>'}</table></div>
+        <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>
     <h2>سجل العمليات</h2><div class="card" id="audit"><span class="muted small">جارٍ التحميل…</span></div>`;
+  document.getElementById('staff-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_staff_login', value: !showStaff, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('i-send').onclick = async () => {
     const email = normEmail(document.getElementById('i-email').value), full_name = document.getElementById('i-name').value.trim(), role = document.getElementById('i-role').value;
     if (!email) return;
@@ -1072,13 +1169,24 @@ async function adminPage() {
 // ---------------------------------------------------------------- التشغيل
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) return renderLogin();
+  if (!session) return publicRoute();
   try { await loadMe(); } catch (e) { fail(e); return renderLogin('تعذّر تحميل حسابك.'); }
   const { data: { user: u } } = await sb.auth.getUser();
   if (!(u.user_metadata && u.user_metadata.password_set) || new URLSearchParams(location.search).has('setpw')) return renderSetPassword();
   if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
+  if (/^#\/(login|register|staff)\b/.test(location.hash)) history.replaceState(null, '', location.pathname + '#/');
   route();
 }
+// القائمة العلوية والتواصل
+(() => {
+  const btn = document.getElementById('menu-btn'), menu = document.getElementById('menu');
+  const close = () => { menu.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false'); };
+  btn.onclick = e => { e.stopPropagation(); const open = menu.classList.toggle('hidden') === false; btn.setAttribute('aria-expanded', String(open)); };
+  menu.querySelector('[data-soon]').onclick = () => { close(); showSoon(); };
+  menu.querySelectorAll('a[href^="#"]').forEach(a => a.addEventListener('click', close));
+  document.addEventListener('click', e => { if (!menu.contains(e.target)) close(); });
+  document.getElementById('contact-link').onclick = showContact;
+})();
 sb.auth.onAuthStateChange((ev) => {
   if (ev === 'SIGNED_OUT') { ME = null; renderLogin(); }
   if (ev === 'SIGNED_IN' && !ME) boot();
