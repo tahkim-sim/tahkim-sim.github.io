@@ -985,6 +985,61 @@ async function assignCase(sectionId, studentId, t, role, seq, start, max) {
   if (rows.length) await q(sb.from('stages').insert(rows));
 }
 
+// مؤشر التشابه بين تسليمات الطلاب في المرحلة نفسها (لأستاذ المقرر فقط)
+const AR_NORM = t => String(t || '').replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ')
+  .replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/[^\u0621-\u064A0-9a-zA-Z\u0660-\u0669]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+function shingles(text, n = 5) {
+  const w = AR_NORM(text), out = new Set();
+  for (let i = 0; i + n <= w.length; i++) out.add(w.slice(i, i + n).join(' '));
+  return out;
+}
+async function similarityFor(a, stages, subs) {
+  const res = {};
+  try {
+    let pq = sb.from('case_assignments').select('id,student_id,profiles(full_name,email)').neq('id', a.id);
+    pq = a.template_id ? pq.eq('template_id', a.template_id) : pq.eq('section_id', a.section_id).eq('sequence', a.sequence);
+    const peers = await q(pq);
+    if (!peers.length) return res;
+    const pst = await q(sb.from('stages').select('id,assignment_id,stage_no').in('assignment_id', peers.map(p => p.id)));
+    if (!pst.length) return res;
+    const psub = await q(sb.from('submissions').select('stage_id,version,body').in('stage_id', pst.map(x => x.id)));
+    const latest = {};
+    for (const x of psub) if (!latest[x.stage_id] || latest[x.stage_id].version < x.version) latest[x.stage_id] = x;
+    const common = shingles([AR_NORM(a.student_content?.facts_html).join(' '), ...(a.student_content?.documents || []).map(d => AR_NORM(d.body_html).join(' '))].join(' '));
+    for (const s of stages) {
+      const mine = subs.filter(x => x.stage_id === s.id).pop();
+      if (!mine) continue;
+      const base = new Set([...common, ...shingles(s.task), ...(s.documents || []).flatMap(d => [...shingles(d.body_html)])]);
+      const others = pst.filter(x => x.stage_no === s.stage_no && latest[x.id]).map(x => ({ p: peers.find(p => p.id === x.assignment_id), sh: shingles(latest[x.id].body) }));
+      if (!others.length) continue;
+      const freq = {};
+      for (const o of others) for (const g of o.sh) freq[g] = (freq[g] || 0) + 1;
+      const crowd = others.length >= 3 ? Math.ceil(others.length * 0.5) : Infinity;
+      const keep = set => new Set([...set].filter(g => !base.has(g) && (freq[g] || 0) < crowd));
+      const m = keep(shingles(mine.body));
+      if (m.size < 15) { res[s.id] = { tiny: true, n: others.length }; continue; }
+      let best = null;
+      for (const o of others) {
+        const os = keep(o.sh); if (os.size < 15) continue;
+        let inter = 0; for (const g of m) if (os.has(g)) inter++;
+        const pct = Math.round(100 * inter / Math.min(m.size, os.size));
+        if (!best || pct > best.pct) best = { pct, p: o.p };
+      }
+      res[s.id] = best ? { ...best, n: others.length } : { tiny: true, n: others.length };
+    }
+  } catch (e) { console.warn('similarity', e); }
+  return res;
+}
+function simHtml(r) {
+  if (!r) return '';
+  if (r.tiny || !r.p) return '';
+  const who = esc(r.p.profiles?.full_name || r.p.profiles?.email || 'طالب آخر');
+  const lvl = r.pct >= 50 ? 'hi' : r.pct >= 25 ? 'mid' : 'lo';
+  const txt = lvl === 'lo' ? `لا تشابه لافت مع تسليمات زملائه (أعلى نسبة ${r.pct}%)` : `تشابه ${r.pct}% مع تسليم <a href="#/assignment/${r.p.id}">${who}</a>`;
+  return `<div class="sim sim-${lvl}"><span class="so-chip">يظهر لك فقط</span>${txt}</div>`;
+}
+
 async function staffAssignment(id) {
   const a = await q(sb.from('case_assignments').select('*,profiles(full_name,email),sections(title)').eq('id', id).single());
   const stages = await q(sb.from('stages').select('*').eq('assignment_id', id).order('stage_no'));
@@ -993,6 +1048,7 @@ async function staffAssignment(id) {
   const metrics = subs.length ? await q(sb.from('submission_metrics').select('*').in('submission_id', subs.map(s => s.id))) : [];
   const revs = subs.length ? await q(sb.from('reviews').select('*').in('submission_id', subs.map(s => s.id)).order('created_at')) : [];
   const k = keys?.content || {};
+  const sim = await similarityFor(a, stages, subs);
 
   const html = stages.map(s => {
     const ss = subs.filter(x => x.stage_id === s.id);
@@ -1024,7 +1080,7 @@ async function staffAssignment(id) {
         <textarea data-evt-body="${s.id}" placeholder="نص المستند كما يصل إلى الطالب"></textarea>
         <div class="row" style="margin-top:8px"><button class="btn ghost" data-addevt="${s.id}">إضافة إلى مستندات المرحلة</button></div>
       </details>
-      ${ss.length ? `<h3>التسليم${ss.length > 1 ? 'ات' : ''}</h3>` + ss.map(x => {
+      ${ss.length ? `<h3>التسليم${ss.length > 1 ? 'ات' : ''}</h3>` + simHtml(sim[s.id]) + ss.map(x => {
         const mm = metrics.find(m => m.submission_id === x.id);
         return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · <span class="so-inline">نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong> · وقت الكتابة الفعلي: <strong>${mm ? (mm.active_seconds >= 60 ? fmtLeft(mm.active_seconds * 1000) : 'أقل من دقيقة') : '—'}</strong></span></summary><div class="rendered">${clean(x.body)}</div></details>`;
       }).join('') : '<p class="muted small">لم يسلّم بعد.</p>'}
