@@ -839,7 +839,7 @@ async function sectionPage(id, tab) {
           const sub = subs.filter(x => x.stage_id === s.id).sort((a, b) => b.version - a.version)[0];
           const a = asg.find(a => a.id === s.assignment_id);
           const tmp = document.createElement('div'); tmp.innerHTML = clean(sub.body);
-          return { submission_id: sub.id, student_ref: 'S-' + a.student_id.slice(0, 6), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
+          return { submission_id: sub.id, student: name(a.student_id), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
             task: s.task, criteria: s.criteria, version: sub.version, is_late: sub.is_late, paste_ratio: metrics.find(m => m.submission_id === sub.id)?.paste_ratio, active_minutes: Math.round((metrics.find(m => m.submission_id === sub.id)?.active_seconds || 0) / 60),
             answer_text: tmp.innerText, case_keys: keys.find(k => k.assignment_id === s.assignment_id)?.content };
         });
