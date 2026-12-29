@@ -10,6 +10,40 @@ a{color:var(--accent)}
 .top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 24px;background:var(--card);border-top:4px solid var(--accent-dark);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--ink);text-decoration:none}
 .mark{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--accent-dark);color:#fff}
+.logo{height:34px;width:auto;flex:none}
+.brand-name{font-family:"Reem Kufi","IBM Plex Sans Arabic",sans-serif;font-weight:700;font-size:21px;color:var(--accent-dark);line-height:1.5}
+.menu-btn{font:inherit;font-size:20px;line-height:1;width:38px;height:38px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--accent-dark);cursor:pointer;flex:none}
+.menu-btn:hover{background:var(--accent-soft)}
+.top{flex-wrap:nowrap}
+.top .brand{margin-inline-end:auto}
+.menu{position:fixed;top:66px;inset-inline-start:16px;z-index:15;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(16,70,49,.12);padding:6px;min-width:230px}
+.menu a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:15px}
+.menu a:hover{background:var(--accent-soft)}
+.soon{font-size:11px;background:#eef0f3;color:var(--muted);border-radius:10px;padding:1px 8px}
+.foot a{color:#fff}
+.foot div+div{margin-top:4px}
+.portal{text-align:center;max-width:760px;margin:30px auto}
+.portal-name{font-family:"Reem Kufi","IBM Plex Sans Arabic",sans-serif;font-weight:700;font-size:40px;color:var(--accent-dark);line-height:2;margin:0}
+.portal-sub{color:var(--muted);font-size:16px;margin:0 0 30px}
+.portal-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.pcard{display:flex;flex-direction:column;align-items:center;gap:10px;background:#fff;border:2px solid var(--accent);border-radius:16px;padding:30px 16px;text-decoration:none;color:var(--ink);transition:background .15s}
+.pcard:hover{background:var(--accent-soft)}
+.pcard.soon{border:1.5px dashed var(--line);color:var(--muted)}
+.pcard-icon{height:52px;width:auto}
+.ico-court{font-size:40px;line-height:52px;color:var(--muted)}
+.pcard-title{font-family:"Reem Kufi","IBM Plex Sans Arabic",sans-serif;font-weight:700;font-size:22px}
+.pcard-go{font-size:14px;color:var(--accent);font-weight:600}
+.pcard.soon .pcard-go{color:var(--muted)}
+.cmap{list-style:none;display:flex;gap:0;padding:0;margin:12px 0 0;overflow-x:auto}
+.cmap li{flex:1;min-width:92px;display:flex;flex-direction:column;align-items:center;text-align:center;position:relative;padding:0 4px}
+.cmap li::before{content:"";position:absolute;top:15px;inset-inline-start:50%;width:100%;height:2px;background:var(--line);z-index:0}
+.cmap li:last-child::before{display:none}
+.cmap .n{position:relative;z-index:1;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#eef0f3;color:var(--muted);font-weight:700;font-size:14px}
+.cmap .now .n{background:var(--info-soft);color:var(--info);box-shadow:0 0 0 3px #fff,0 0 0 5px var(--info)}
+.cmap .done .n{background:var(--accent);color:#fff}
+.cmap .t{font-size:13px;font-weight:600;margin-top:6px}
+.cmap .r{font-size:12px;color:var(--muted)}
+.prose p{margin:0 0 12px}
 #nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 #nav a,#nav button{font:inherit;font-size:14px;padding:6px 12px;border-radius:8px;border:1px solid transparent;background:none;color:var(--ink);text-decoration:none;cursor:pointer}
 #nav a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
@@ -81,7 +115,48 @@ details summary{cursor:pointer;font-weight:600}
 .so-chip{display:inline-block;background:#4b4fb8;color:#fff;font-size:11px;font-weight:700;border-radius:10px;padding:1px 8px;margin-inline-end:6px;vertical-align:middle}
 .so-inline{color:#4b4fb8}
 .vis-chip{display:inline-block;background:var(--accent-soft);color:var(--accent);font-size:11px;border-radius:10px;padding:1px 8px;vertical-align:middle}
-@media print{.top,.foot,button,.toolbar{display:none!important}}
+@media print{.top,.foot,button,.toolbar,.menu{display:none!important}}
+
+/* الجوال والشاشات الصغيرة — لا تغيّر شكل الحاسب */
+@media (max-width:760px){
+  body{font-size:15px}
+  .top{flex-wrap:wrap;padding:10px 12px;gap:8px}
+  .logo{height:28px}
+  .brand-name{font-size:17px}
+  #nav{width:100%;order:3;gap:4px;justify-content:flex-start}
+  #nav a,#nav button{padding:6px 10px}
+  #nav .who{width:100%;padding:0 4px;order:-1}
+  .menu{top:58px;inset-inline-start:8px;inset-inline-end:8px;min-width:0}
+  main{margin:14px auto;padding:0 10px}
+  .card{padding:14px 14px;overflow-x:auto}
+  .card[style*="padding:0"]{padding:0!important}
+  table{min-width:560px}
+  .kpi .card table,.modal table{min-width:0}
+  .tabs{overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch}
+  .tabs a{padding:8px 10px;flex:none}
+  .grid{grid-template-columns:1fr}
+  .kpi .card{min-width:calc(50% - 6px)}
+  button.btn{padding:10px 16px;min-height:42px}
+  input,select,textarea{font-size:16px;padding:10px 10px}
+  .login{margin:20px auto}
+  .modal-box{width:94%;padding:18px 16px;max-height:88vh;overflow-y:auto}
+  .modal-actions{flex-wrap:wrap}
+  .editor{min-height:50vh;padding:12px}
+  .toolbar button{padding:6px 10px}
+  .portal{margin:10px auto}
+  .portal-name{font-size:28px}
+  .portal-sub{font-size:14px;margin-bottom:20px}
+  .portal-cards{gap:10px}
+  .pcard{padding:20px 8px}
+  .pcard-title{font-size:18px}
+  .pcard-icon{height:40px}
+  .foot{padding:18px 12px;font-size:12px}
+  .matrix th:first-child,.matrix td:first-child{position:sticky;inset-inline-start:0;background:#fff;z-index:1}
+}
+@media (max-width:420px){
+  .brand-name{font-size:15px}
+  .logo{display:none}
+}
 
 /* نتيجة معايير التقييم */
 .mark-row { padding: 8px 0; border-bottom: 1px solid rgba(0,0,0,.08); }
