@@ -403,7 +403,13 @@ async function studentHome() {
 
   let top = '<div class="kpi">';
   top += `<div class="card"><span class="muted small">أقرب موعد تسليم</span><b style="font-size:16px">${upcoming ? dual(upcoming.due_at, true) : 'لا يوجد'}</b></div>`;
-  top += `<div class="card"><span class="muted small">آخر ملاحظة من أستاذ المقرر</span><div>${reviews[0] ? esc((reviews[0].feedback || '').slice(0, 140)) || badge(reviews[0].decision, DECISION_LABEL) : '<span class="muted">لا توجد بعد</span>'}</div></div>`;
+  const lr = reviews[0], ls = lr && stages.find(s => s.id === lr.submissions?.stage_id), la = ls && asg.find(x => x.id === ls.assignment_id);
+  const fb = lr && (lr.feedback || '').trim();
+  top += `<div class="card"><span class="muted small">آخر تقييم من أستاذ المقرر</span>${lr ? `
+    ${la ? `<div class="small" style="font-weight:600">القضية ${la.sequence} · المرحلة ${ls.stage_no}${ls.title ? ': ' + esc(ls.title) : ''}</div>` : ''}
+    <div style="margin:4px 0">${badge(lr.decision === 'returned' ? 'returned' : 'approved', { approved: DECISION_LABEL[lr.decision], returned: DECISION_LABEL.returned })}</div>
+    ${fb ? `<div class="small muted">«${esc(fb.length > 110 ? fb.slice(0, 110) + '…' : fb)}»</div>` : ''}
+    ${la ? `<a class="small" href="#/case/${la.id}">عرض التقييم كاملاً ←</a>` : ''}` : '<div class="muted">لا توجد بعد</div>'}</div>`;
   top += '</div>';
 
   const cards = asg.map(a => {
