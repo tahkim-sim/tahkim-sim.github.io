@@ -309,11 +309,11 @@ async function renderJoinBox() {
       ? '<div class="card"><span class="badge b-submitted">بانتظار الموافقة</span> طلب انضمامك إلى الشعبة وصل إلى أستاذ المقرر في ' + dual(r.created_at) + '، وتظهر قضاياك هنا بعد موافقته.</div>'
       : '<div class="card"><span class="badge b-late">لم يُقبل</span> لم يوافق أستاذ المقرر على طلب انضمامك. راجعه إن كان ذلك خطأ.</div>';
   });
-  html += '<details class="card"><summary>الانضمام إلى شعبة أخرى برمز الشعبة</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الشعبة"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
+  if ((await getSetting('show_join_other')) === true) html += '<details class="card"><summary>الانضمام إلى شعبة أخرى برمز الشعبة</summary><div class="row" style="margin-top:10px"><input id="j-code" dir="ltr" style="max-width:200px;text-transform:uppercase;letter-spacing:3px" placeholder="رمز الشعبة"><button class="btn" id="j-go">إرسال طلب الانضمام</button></div></details>';
   html += '</div>';
   const old = document.getElementById('joinbox'); if (old) old.remove();
   $app.insertAdjacentHTML('beforeend', html);
-  document.getElementById('j-go').onclick = async () => {
+  if (document.getElementById('j-go')) document.getElementById('j-go').onclick = async () => {
     const code = document.getElementById('j-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
     try { await q(sb.rpc('request_join', { p_code: code, p_full_name: ME.full_name, p_university_id: ME.university_id || '' })); toast('أُرسل طلب الانضمام.'); studentHome(); } catch (e) { fail(e); }
   };
@@ -430,12 +430,16 @@ async function studentHome() {
 function studentMap(asg, stages) {
   const cells = PLAN.map(p => {
     const a = asg.find(x => x.sequence === p.seq);
-    const st = a ? stages.filter(s => s.assignment_id === a.id) : [];
+    const st = a ? stages.filter(s => s.assignment_id === a.id).sort((x, y) => x.stage_no - y.stage_no) : [];
     const done = a && st.length && st.every(s => DONE.includes(s.status));
     const cls = done ? 'done' : a ? 'now' : '';
-    return `<li class="${cls}"><span class="n">${done ? '✓' : p.seq}</span><span class="t">القضية ${p.seq}</span><span class="r">${esc(ROLE_LABEL[p.role])}</span></li>`;
+    const sq = (st.length ? st.map(s => DONE.includes(s.status) ? 'approved' : s.status) : p.st.map(() => 'locked'))
+      .map((k, i) => `<i class="q q-${k}" title="المرحلة ${i + 1}"></i>`).join('');
+    return `<li class="${cls}"><span class="n">${done ? '✓' : p.seq}</span><span class="t">القضية ${p.seq}</span><span class="r">${esc(ROLE_LABEL[p.role])}</span><span class="stg">${sq}</span></li>`;
   }).join('');
-  return `<div class="card"><strong>خريطة القضايا</strong><ol class="cmap">${cells}</ol></div>`;
+  const all = asg.length === PLAN.length && PLAN.every(p => { const a = asg.find(x => x.sequence === p.seq); const st = stages.filter(s => s.assignment_id === a.id); return st.length && st.every(s => DONE.includes(s.status)); });
+  return `<div class="card"><strong>خريطة القضايا</strong><ol class="cmap">${cells}<li class="end ${all ? 'done' : ''}"><span class="n">★</span><span class="t">إتمام البرنامج</span></li></ol>
+    <div class="cmap-key small muted"><span><i class="q q-approved"></i> مجتازة</span><span><i class="q q-open"></i> مفتوحة</span><span><i class="q q-submitted"></i> قيد المراجعة</span><span><i class="q q-returned"></i> مطلوب إعادتها</span><span><i class="q q-locked"></i> لم تُفتح</span></div></div>`;
 }
 
 async function studentCase(id) {
@@ -1162,12 +1166,15 @@ async function adminPage() {
   const students = await q(sb.from('profiles').select('id', { count: 'exact', head: false }).eq('role', 'student'));
   const today = new Date().toISOString().slice(0, 10);
   const showStaff = (await getSetting('show_staff_login')) !== false;
+  const showJoin = (await getSetting('show_join_other')) === true;
   $app.innerHTML = `<h1>لوحة المشرف</h1>
     <div class="kpi"><div class="card"><span class="muted small">أساتذة المقرر</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
       <div class="card"><span class="muted small">الشعب القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
       <div class="card"><span class="muted small">الطلاب</span><b>${students.length}</b></div></div>
     <div class="card"><div class="spread"><div><strong>رابط «دخول أساتذة المقرر لأول مرة» في صفحة الدخول</strong><div class="small muted">يحتاجه أستاذ المقرر المدعو ليختار كلمة مروره أول مرة، ويمكن إخفاؤه بعد دخول الجميع.</div></div>
       <div class="row">${showStaff ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="staff-toggle">${showStaff ? 'إخفاء الرابط' : 'إظهار الرابط'}</button></div></div></div>
+    <div class="card"><div class="spread"><div><strong>خيار «الانضمام إلى شعبة أخرى برمز الشعبة» في صفحة الطالب</strong><div class="small muted">يحتاجه الطالب إذا سُجّل في أكثر من شعبة.</div></div>
+      <div class="row">${showJoin ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="join-toggle">${showJoin ? 'إخفاء الخيار' : 'إظهار الخيار'}</button></div></div></div>
     <h2>أساتذة المقرر</h2>
     <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>
       ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td></tr>`).join('')}
@@ -1181,6 +1188,7 @@ async function adminPage() {
         <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
         <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>
     <h2>سجل العمليات</h2><div class="card" id="audit"><span class="muted small">جارٍ التحميل…</span></div>`;
+  document.getElementById('join-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_join_other', value: !showJoin, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('staff-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_staff_login', value: !showStaff, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('i-send').onclick = async () => {
     const email = normEmail(document.getElementById('i-email').value), full_name = document.getElementById('i-name').value.trim(), role = document.getElementById('i-role').value;
