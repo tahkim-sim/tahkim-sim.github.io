@@ -648,7 +648,7 @@ async function sectionPage(id, tab) {
         }
         const nRs = st.reduce((t, s) => t + (s.resubmits || 0), 0);
         if (nRs && !present) lab += `<div class="small" style="color:var(--resub)">مرات الإعادة: ${nRs}</div>`;
-        const inner = `${lab}<div>${dots}</div><div class="small muted">${esc(a.title)}</div>`;
+        const inner = `${lab}<div title="${esc(a.title)}">${dots}</div>`;
         return `<td>${present ? inner : `<a href="#/assignment/${a.id}" style="text-decoration:none;color:inherit;display:block">${inner}</a>`}</td>`;
       }).join('');
       const label = present && !sectionPage._names ? `طالب ${i + 1}` : esc(m.profiles?.full_name || m.profiles?.email);
