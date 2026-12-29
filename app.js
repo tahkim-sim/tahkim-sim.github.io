@@ -332,9 +332,36 @@ function renderNav() {
   if (ME.role === 'student') html += link('#/', 'قضاياي');
   if (isStaff()) html += link('#/', 'شُعَبي') + link('#/bank', 'بنك القضايا');
   if (ME.role === 'supervisor') html += link('#/admin', 'لوحة المشرف');
+  html += `<button id="bell" class="bell" aria-label="الإشعارات" title="الإشعارات"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="bdg hidden" id="bell-n"></span></button>`;
   html += `<span class="who">${esc(ME.full_name || ME.email)} · ${USER_ROLE_LABEL[ME.role]}</span><button id="logout">خروج</button>`;
   $nav.innerHTML = html;
+  setupBell();
   document.getElementById('logout').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); location.hash = '#/'; };
+}
+
+// ---------------------------------------------------------------- الإشعارات
+async function refreshBell() {
+  const { count } = await sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
+  const b = document.getElementById('bell-n'); if (!b) return;
+  b.textContent = count > 99 ? '99+' : String(count || ''); b.classList.toggle('hidden', !count);
+}
+function setupBell() {
+  const btn = document.getElementById('bell'); if (!btn) return;
+  refreshBell();
+  clearInterval(setupBell._t); setupBell._t = setInterval(refreshBell, 120000);
+  btn.onclick = async e => {
+    e.stopPropagation();
+    let p = document.getElementById('notif-panel');
+    if (p) { p.remove(); return; }
+    p = document.createElement('div'); p.id = 'notif-panel'; p.className = 'notif-panel';
+    p.innerHTML = '<div class="muted small" style="padding:10px">جارٍ التحميل…</div>';
+    document.body.appendChild(p);
+    const rows = await q(sb.from('notifications').select('id,title,body,link,read_at,created_at').order('created_at', { ascending: false }).limit(25));
+    p.innerHTML = '<div class="np-head">الإشعارات</div>' + (rows.length ? rows.map(r => `<a class="np-item ${r.read_at ? '' : 'unread'}" href="${esc(r.link || '#/')}"><strong>${esc(r.title)}</strong>${r.body ? `<span>${esc(r.body)}</span>` : ''}<small>${dual(r.created_at, true)}</small></a>`).join('') : '<div class="muted small" style="padding:12px">لا إشعارات بعد.</div>');
+    p.querySelectorAll('a').forEach(a => a.addEventListener('click', () => p.remove()));
+    if (rows.some(r => !r.read_at)) { await sb.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null); refreshBell(); }
+  };
+  if (!setupBell._doc) { setupBell._doc = true; document.addEventListener('click', e => { const p = document.getElementById('notif-panel'); if (p && !p.contains(e.target)) p.remove(); }); }
 }
 
 // ---------------------------------------------------------------- الموجّه
@@ -668,7 +695,7 @@ async function sectionPage(id, tab) {
     h += '<div class="card"><div class="spread"><div><span class="muted small">رمز الشعبة</span><div style="font-size:28px;font-weight:700;letter-spacing:6px" dir="ltr">' + esc(sec.join_code) + '</div></div>' +
       '<div class="row">' + (sec.join_open ? '<span class="badge b-approved">التسجيل مفتوح</span>' : '<span class="badge b-locked">التسجيل مغلق</span>') +
       '<button class="btn ghost" id="j-toggle">' + (sec.join_open ? 'إيقاف التسجيل' : 'فتح التسجيل') + '</button><button class="btn ghost" id="j-regen">تغيير الرمز</button></div></div>' +
-      '<p class="small muted" style="margin-bottom:0">أرسل للطلاب: افتحوا tahkim-sim.github.io، واضغطوا «تسجيل جديد»، واكتبوا رمز الشعبة ' + esc(sec.join_code) + '.</p></div>';
+      '<p class="small muted" style="margin-bottom:0">أرسل للطلاب: افتحوا tahkim-sim.github.io، واضغطوا «المحاكاة التحكيمية» ثم «تسجيل جديد»، واكتبوا رمز الشعبة ' + esc(sec.join_code) + '.</p></div>';
     h += '<div class="card"><div class="spread"><div><strong>خريطة القضايا عند الطلاب</strong><div class="small muted">تُظهر للطالب أرقام القضايا السبع وأدوارها وموضعه منها، دون أي تفاصيل أخرى.</div></div>' +
       '<div class="row">' + (sec.show_map ? '<span class="badge b-approved">ظاهرة</span>' : '<span class="badge b-locked">مخفية</span>') +
       '<button class="btn ghost" id="map-toggle">' + (sec.show_map ? 'إخفاء الخريطة' : 'إظهار الخريطة') + '</button></div></div></div>';
