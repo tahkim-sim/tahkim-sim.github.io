@@ -192,7 +192,7 @@ function renderPrivacy() {
   if (!ME) $nav.innerHTML = '';
   $app.innerHTML = `<div class="card prose" style="max-width:760px;margin:auto">
     <h1>إشعار الخصوصية</h1>
-    <p>تجمع المنصة من الطالب: اسمه الرباعي، ورقمه الجامعي، وبريده الإلكتروني، وما يكتبه في مراحل القضايا، واستفساراته، وأوقات التسليم ومدة الكتابة.</p>
+    <p>تجمع المنصة من الطالب: اسمه الكامل، ورقمه الجامعي، وبريده الإلكتروني، وما يكتبه في مراحل القضايا، واستفساراته، وأوقات التسليم ومدة الكتابة.</p>
     <p>وتُستعمل هذه البيانات لغرض واحد هو تدريب الطالب في المقرر وتقييمه: إسناد القضايا، ومتابعة المهل، والتصحيح، ورصد الدرجات، وإرسال إشعارات المقرر إلى بريده.</p>
     <p>ولا يطّلع عليها إلا أستاذ مقرر الطالب، ومشرف المنصة. وقد تُعرض أعمال الطلاب على أدوات الذكاء الاصطناعي للمساعدة في إعداد مسودات التقييم، دون الاسم ولا الرقم الجامعي ولا البريد، ويبقى القرار والدرجة لأستاذ المقرر.</p>
     <p>ولا تُباع البيانات ولا تُنشر، ولا تُستعمل في غير ما ذُكر، وتُحفظ لدى مزوّد استضافة يحميها بالتشفير.</p>
@@ -239,7 +239,7 @@ function renderRegister() {
     '<div class="login card" style="max-width:480px">' +
     '<h1>تسجيل طالب جديد</h1>' +
     '<p class="muted small">التسجيل مرة واحدة فقط، ويدخل الطالب الشعبة بعد موافقة أستاذ المقرر.</p>' +
-    '<label>الاسم الرباعي</label><input id="r-name" autocomplete="name">' +
+    '<label>الاسم الكامل</label><input id="r-name" autocomplete="name">' +
     '<label>الرقم الجامعي</label><input id="r-uid" dir="ltr" inputmode="numeric">' +
     '<label>البريد الإلكتروني</label><input id="r-email" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">' +
     '<label>كلمة المرور (8 أحرف على الأقل)</label><input id="r-pw1" type="password" dir="ltr" autocomplete="new-password">' +
@@ -253,7 +253,7 @@ function renderRegister() {
   document.getElementById('r-go').onclick = async () => {
     const name = val('r-name'), uid = val('r-uid'), email = normEmail(val('r-email')), p1 = document.getElementById('r-pw1').value, p2 = document.getElementById('r-pw2').value;
     const code = val('r-code').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (name.split(/\s+/).length < 4) { $msg.textContent = 'اكتب الاسم الرباعي كاملاً.'; return; }
+    if (name.split(/\s+/).length < 2) { $msg.textContent = 'اكتب اسمك كاملاً، الاسم الأول واسم العائلة على الأقل.'; return; }
     if (!uid) { $msg.textContent = 'اكتب الرقم الجامعي.'; return; }
     if (!email.includes('@')) { $msg.textContent = 'اكتب بريداً إلكترونياً صحيحاً.'; return; }
     if (p1.length < 8) { $msg.textContent = 'كلمة المرور قصيرة، اجعلها 8 أحرف على الأقل.'; return; }
