@@ -256,3 +256,8 @@ h1{color:var(--accent-dark)}
 .mx-done{color:var(--accent);font-size:16px}
 .mx-rs{color:var(--resub)} .mx-late{color:var(--bad)}
 .mx-tag{display:block;font-family:"IBM Plex Sans Arabic",sans-serif;font-size:11px;color:var(--muted);font-weight:400}
+
+.stg-set{margin:10px 0;border-top:1px solid #eee7d8;padding-top:8px}
+.stg-set>summary{cursor:pointer;color:var(--gold-dark);font-size:13px}
+.stg .staff-only{margin:10px 0}
+.stg>.card.staff-only,.stg-in>.card.staff-only{border-radius:4px}
