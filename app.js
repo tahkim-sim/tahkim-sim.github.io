@@ -401,7 +401,11 @@ async function studentHome() {
   const reviews = await q(sb.from('reviews').select('feedback,decision,released_at,submissions(stage_id)').eq('released', true).order('released_at', { ascending: false }).limit(1));
   const upcoming = stages.filter(s => ['open', 'returned'].includes(s.status) && s.due_at).sort((a, b) => new Date(a.due_at) - new Date(b.due_at))[0];
 
-  let top = '<div class="kpi">';
+  let tipSeen = false; try { tipSeen = localStorage.getItem('mailtip_' + ME.id) === '1'; } catch (e) {}
+  let top = tipSeen ? '' : `<div class="card mail-tip" id="mail-tip"><div class="spread"><div><strong>تأكد من وصول إشعارات المنصة إلى بريدك</strong>
+    <div class="small">ترسل المنصة إشعاراتها من <b dir="ltr">tahkim.trainin@gmail.com</b>: إسناد القضايا وطلبات الإعادة وقرب المواعيد. أضف هذا العنوان إلى جهات الاتصال، وإن وصلتك رسالة منه في البريد غير المرغوب فيه (Spam) فافتحها واضغط «ليست رسالة غير مرغوب فيها».</div></div>
+    <button class="btn ghost" id="mail-tip-ok">فهمت</button></div></div>`;
+  top += '<div class="kpi">';
   top += `<div class="card"><span class="muted small">أقرب موعد تسليم</span><b style="font-size:16px">${upcoming ? dual(upcoming.due_at, true) : 'لا يوجد'}</b></div>`;
   const lr = reviews[0], ls = lr && stages.find(s => s.id === lr.submissions?.stage_id), la = ls && asg.find(x => x.id === ls.assignment_id);
   const fb = lr && (lr.feedback || '').trim();
@@ -428,6 +432,8 @@ async function studentHome() {
   const map = mySecs.some(x => x.show_map) ? studentMap(asg, stages) : '';
   $app.innerHTML = `<h1>قضاياي</h1>${top}${map}<h2>القضايا المسندة إليك</h2>
     ${asg.length ? `<div class="grid">${cards}</div>` : '<div class="card muted">لم تُسند إليك قضية بعد.</div>'}`;
+  const mt = document.getElementById('mail-tip-ok');
+  if (mt) mt.onclick = () => { try { localStorage.setItem('mailtip_' + ME.id, '1'); } catch (e) {} document.getElementById('mail-tip')?.remove(); };
   await renderJoinBox();
   tickCountdowns();
 }
