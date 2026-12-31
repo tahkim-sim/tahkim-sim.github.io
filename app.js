@@ -395,7 +395,7 @@ window.addEventListener('hashchange', async () => {
 
 // ================================================================ الطالب
 async function studentHome() {
-  const asg = await q(sb.from('case_assignments').select('id,title,role,sequence,section_id,final_score,max_score,sections(title,show_map)').eq('student_id', ME.id).order('sequence'));
+  const asg = await q(sb.from('case_assignments').select('id,title,role,sequence,section_id,final_score,max_score,score_visible,sections(title,show_map)').eq('student_id', ME.id).order('sequence'));
   const ids = asg.map(a => a.id);
   const stages = ids.length ? await q(sb.from('stages').select('id,assignment_id,stage_no,title,status,due_at,opened_at').in('assignment_id', ids).order('stage_no')) : [];
   const reviews = await q(sb.from('reviews').select('feedback,decision,released_at,submissions(stage_id)').eq('released', true).order('released_at', { ascending: false }).limit(1));
@@ -418,7 +418,7 @@ async function studentHome() {
     return `<a class="card" href="#/case/${a.id}" style="display:block;text-decoration:none;color:inherit">
       <div class="spread"><strong>${esc(a.title)}</strong>${cur ? badge(cur.status) : ''}</div>
       <div class="muted small">دورك: ${esc(ROLE_LABEL[a.role])} · ${esc(a.sections?.title || '')}</div>
-      ${a.final_score != null ? `<div><strong>درجة القضية: ${gradeText(a)}</strong></div>` : ''}
+      ${a.final_score != null && a.score_visible !== false ? `<div><strong>درجة القضية: ${gradeText(a)}</strong></div>` : ''}
       ${cur ? `<div class="small">المرحلة الحالية: ${esc(cur.title || 'المرحلة ' + cur.stage_no)}${cur.due_at ? ' · الموعد: ' + dual(cur.due_at) : ''}</div>` : ''}
       ${countdown(cur, true)}
     </a>`;
@@ -503,7 +503,7 @@ async function studentCase(id) {
     <p class="small"><a href="#/">← قضاياي</a></p>
     <h1>${esc(a.title)}</h1>
     <p class="muted">دورك في هذه القضية: <strong>${esc(ROLE_LABEL[a.role])}</strong> · ${esc(a.sections?.title || '')}</p>
-    ${a.final_score != null ? `<div class="feedback"><strong>درجة القضية: ${gradeText(a)}</strong>${a.final_note ? `<div style="white-space:pre-wrap">${esc(a.final_note)}</div>` : ''}</div>` : ''}
+    ${a.final_score != null && (a.score_visible !== false || a.final_note) ? `<div class="feedback">${a.score_visible !== false ? `<strong>درجة القضية: ${gradeText(a)}</strong>` : '<strong>التعليق الختامي لأستاذ المقرر</strong>'}${a.final_note ? `<div style="white-space:pre-wrap">${esc(a.final_note)}</div>` : ''}</div>` : ''}
     <div class="tabs"><a href="javascript:void 0" data-tab="file" class="on">ملف القضية</a><a href="javascript:void 0" data-tab="stages">المراحل</a><a href="javascript:void 0" data-tab="ask">الاستفسارات</a></div>
     <section data-pane="file">
       ${sc.facts_html ? `<div class="card"><h2 style="margin-top:0">الوقائع</h2>${clean(sc.facts_html)}</div>` : ''}
@@ -1106,11 +1106,12 @@ async function staffAssignment(id) {
     `المراحل المجتازة مع ملاحظات: <strong>${stages.filter(s => s.status === 'approved_with_notes').length} من ${stages.length}</strong>`
   ].filter(Boolean);
   const finalHtml = `<div class="card" id="final"><h2 style="margin-top:0">درجة القضية</h2>
-    ${a.final_score != null ? `<div class="feedback"><strong>${gradeText(a)}</strong> · ${dual(a.final_at, true)}${a.final_note ? `<div style="white-space:pre-wrap">${esc(a.final_note)}</div>` : ''}</div>` : ''}
+    ${a.final_score != null ? `<div class="feedback"><div class="spread"><span><strong>${gradeText(a)}</strong> · ${dual(a.final_at, true)}</span><span class="row">${a.score_visible !== false ? '<span class="badge b-approved">ظاهرة للطالب</span><button class="btn ghost" id="vis-toggle">إخفاؤها عن الطالب</button>' : '<span class="badge b-locked">مخفية عن الطالب</span><button class="btn ghost" id="vis-toggle">إظهارها للطالب</button>'}</span></div>${a.final_note ? `<div style="white-space:pre-wrap">${esc(a.final_note)}</div>` : ''}</div>` : ''}
     ${allDone || a.final_score != null ? `<details ${a.final_score == null ? 'open' : ''}><summary>${a.final_score == null ? 'وضع الدرجة' : 'تعديل الدرجة'}</summary><div class="staff-only"><span class="so-chip">يظهر لك فقط حتى تعتمده</span><strong>ملخص أداء الطالب</strong><ul>${facts.map(f => `<li>${f}</li>`).join('')}</ul>
       <div class="grid"><div><label>الدرجة</label><input id="fin-score" type="number" min="0" step="0.5" value="${a.final_score ?? ''}"></div><div><label>الدرجة العظمى</label><input id="fin-max" type="number" min="1" value="${Number(a.max_score)}"></div></div>
       <label>تعليق ختامي للطالب (اختياري)</label><textarea id="fin-note">${esc(a.final_note || '')}</textarea>
-      <div class="row" style="margin-top:8px"><button class="btn" id="fin-go">اعتماد الدرجة وإرسالها للطالب</button></div></div></details>` : '<p class="muted small" style="margin:0">تظهر هنا خانة الدرجة بعد اجتياز آخر مرحلة، ومعها ملخص أداء الطالب.</p>'}</div>`;
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:400"><input type="checkbox" id="fin-vis" style="width:auto" ${a.score_visible !== false ? 'checked' : ''}> إظهار الدرجة للطالب</label>
+      <div class="row" style="margin-top:8px"><button class="btn" id="fin-go">اعتماد الدرجة</button></div></div></details>` : '<p class="muted small" style="margin:0">تظهر هنا خانة الدرجة بعد اجتياز آخر مرحلة، ومعها ملخص أداء الطالب.</p>'}</div>`;
 
   $app.innerHTML = `<p class="small"><a href="#/section/${a.section_id}/matrix">← ${esc(a.sections?.title)}</a></p>
     <h1>${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · الدرجة العظمى للقضية: ${Number(a.max_score)}</p>
@@ -1122,14 +1123,17 @@ async function staffAssignment(id) {
       ${k.reference_html ? `<h3>الحكم المرجعي</h3>${clean(k.reference_html)}` : ''}</details>
     ${html}${finalHtml}`;
 
+  const vt = document.getElementById('vis-toggle');
+  if (vt) vt.onclick = async () => { try { await q(sb.from('case_assignments').update({ score_visible: a.score_visible === false }).eq('id', id)); toast(a.score_visible === false ? 'صارت الدرجة ظاهرة للطالب.' : 'أُخفيت الدرجة عن الطالب.'); staffAssignment(id); } catch (e) { fail(e); } };
   const fin = document.getElementById('fin-go');
   if (fin) fin.onclick = async () => {
     const raw = document.getElementById('fin-score').value, score = Number(raw), max = Number(document.getElementById('fin-max').value);
     if (raw === '' || !(max > 0) || !(score >= 0 && score <= max)) return toast('اكتب درجة بين صفر والدرجة العظمى.');
     const note = document.getElementById('fin-note').value.trim();
-    if (!await ask(`<h3>اعتماد درجة القضية: ${score} من ${max}</h3><p>سيرى الطالب الدرجة والتعليق الختامي.</p>`, 'اعتماد')) return;
+    const vis = document.getElementById('fin-vis').checked;
+    if (!await ask(`<h3>اعتماد درجة القضية: ${score} من ${max}</h3><p>${vis ? 'سيرى الطالب الدرجة' + (note ? ' والتعليق الختامي' : '') + '.' : 'لن يرى الطالب الدرجة' + (note ? '، وسيرى التعليق الختامي وحده' : '') + '، ويمكنك إظهارها لاحقاً.'}</p>`, 'اعتماد')) return;
     try {
-      const saved = await q(sb.from('case_assignments').update({ final_score: score, max_score: max, final_note: note || null, final_at: new Date().toISOString() }).eq('id', id).select('id'));
+      const saved = await q(sb.from('case_assignments').update({ final_score: score, max_score: max, final_note: note || null, final_at: new Date().toISOString(), score_visible: vis }).eq('id', id).select('id'));
       if (!saved.length) throw new Error('لم تُحفظ الدرجة، لا صلاحية على هذه القضية.');
       toast('اعتُمدت الدرجة.'); staffAssignment(id);
     } catch (e) { fail(e); }
