@@ -595,25 +595,28 @@ async function staffHome() {
   if (ME.role !== 'supervisor') qq = qq.or(`instructor_id.eq.${ME.id},co_instructor_id.eq.${ME.id}`);
   const secs = await q(qq);
   const today = new Date().toISOString().slice(0, 10);
+  const staffList = ME.role === 'supervisor' ? await q(sb.from('profiles').select('id,full_name,email').in('role', ['instructor', 'supervisor']).order('full_name')) : [];
   $app.innerHTML = `<h1>لوحة أستاذ المقرر</h1>
     <div class="grid">${secs.map(s => `<a class="card" href="#/section/${s.id}" style="display:block;text-decoration:none;color:inherit">
       <div class="spread"><strong>${esc(s.title)}</strong>${s.ends_on < today ? '<span class="badge b-locked">مؤرشف</span>' : '<span class="badge b-approved">قائم</span>'}</div>
       <div class="small muted">${esc([s.course_code, s.term].filter(Boolean).join(' · '))}</div>
       <div class="small">من ${dual(s.starts_on)} إلى ${dual(s.ends_on)}</div></a>`).join('') || '<div class="card muted">لا توجد شعب بعد.</div>'}</div>
-    <div class="card"><h2 style="margin-top:0">إنشاء شعبة جديدة</h2>
+    ${ME.role === 'supervisor' ? `<div class="card"><h2 style="margin-top:0">إنشاء شعبة جديدة</h2>
       <div class="grid">
         <div><label>اسم الشعبة</label><input id="s-title" placeholder="التدريب الميداني في التحكيم — الشعبة 1"></div>
         <div><label>اسم المقرر ورمزه</label><input id="s-code" placeholder="قضا 0000"></div>
         <div><label>الفصل الدراسي</label><input id="s-term" placeholder="الفصل الثاني 1448هـ"></div>
         <div><label>تاريخ البداية</label><input id="s-start" type="date"></div>
         <div><label>تاريخ النهاية</label><input id="s-end" type="date"></div>
+        <div><label>أستاذ المقرر</label><select id="s-inst">${staffList.map(x => `<option value="${x.id}" ${x.id === ME.id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div>
       </div>
-      <div class="row" style="margin-top:12px"><button class="btn" id="s-create">إنشاء الشعبة</button></div></div>`;
-  document.getElementById('s-create').onclick = async () => {
+      <div class="row" style="margin-top:12px"><button class="btn" id="s-create">إنشاء الشعبة</button></div></div>` : '<p class="small muted">يفتح المشرف الشعب ويسندها إلى أساتذة المقررات، ثم تضيف أنت طلابك برمز الشعبة.</p>'}`;
+  const sc = document.getElementById('s-create');
+  if (sc) sc.onclick = async () => {
     const v = id => document.getElementById(id).value.trim();
     if (!v('s-title') || !v('s-start') || !v('s-end')) return toast('أكمل الاسم وتاريخي البداية والنهاية.');
     try {
-      const s = await q(sb.from('sections').insert({ title: v('s-title'), course_code: v('s-code') || null, term: v('s-term') || null, starts_on: v('s-start'), ends_on: v('s-end'), instructor_id: ME.id }).select().single());
+      const s = await q(sb.from('sections').insert({ title: v('s-title'), course_code: v('s-code') || null, term: v('s-term') || null, starts_on: v('s-start'), ends_on: v('s-end'), instructor_id: v('s-inst') || ME.id }).select().single());
       location.hash = '#/section/' + s.id;
     } catch (e) { fail(e); }
   };
