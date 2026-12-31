@@ -473,15 +473,16 @@ async function studentCase(id) {
     const canWrite = ['open', 'returned'].includes(s.status);
     const d = drafts.find(x => x.stage_id === s.id);
     const late = s.due_at && new Date() > new Date(s.due_at);
-    return `<div class="card" id="st-${s.id}">
-      <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3>${badge(s.status)}</div>
-      ${s.due_at ? `<div class="small muted">${s.status === 'returned' ? 'مهلة الإعادة تنتهي' : 'الموعد النهائي'}: ${dual(s.due_at, true)}</div>` : ''}
-      ${countdown(s)}
-      <h3>المطلوب منك</h3><div>${clean(s.task)}</div>
-      ${(s.criteria || []).length ? `<h3>معايير التقييم</h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
-      ${(s.documents || []).length ? `<h3>مستندات هذه المرحلة</h3>${docs(s.documents)}` : ''}
-      ${subsHtml ? `<h3>تسليماتك</h3>${subsHtml}` : ''}
-      ${canWrite ? `<h3>${s.status === 'returned' ? 'النسخة المعدّلة' : 'عملك'}</h3>
+    const done = ['approved', 'approved_with_notes'].includes(s.status);
+    const num = Number(s.stage_no).toLocaleString('ar-EG');
+    const sec = (label, body) => body ? `<div class="sec"><div class="sec-lb">${label}</div><div class="sec-bd">${body}</div></div>` : '';
+    const docsList = (s.documents || []).length ? docs(s.documents) : '';
+    const body = `
+      ${sec('المطلوب', clean(s.task))}
+      ${sec('المعايير', (s.criteria || []).length ? `<ul class="crit">${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '')}
+      ${sec('المستندات', docsList)}
+      ${sec('تسليماتك', subsHtml)}
+      ${canWrite ? sec(s.status === 'returned' ? 'النسخة المعدّلة' : 'عملك', `
         <div class="toolbar" data-for="${s.id}">
           <button data-cmd="bold"><b>عريض</b></button>
           <button data-cmd="formatBlock" data-val="h3">عنوان</button>
@@ -493,23 +494,30 @@ async function studentCase(id) {
         </div>
         <div class="editor" contenteditable="true" data-stage="${s.id}">${d ? clean(d.body) : ''}</div>
         <div class="spread" style="margin-top:8px"><span class="small muted" data-saved="${s.id}">${d ? 'آخر حفظ للمسودة: ' + dual(d.updated_at, true) : 'تُحفظ المسودة تلقائياً أثناء الكتابة.'}</span>
-        <button class="btn" data-submit="${s.id}">تسليم المرحلة</button></div>` : ''}
-    </div>`;
+        <button class="btn" data-submit="${s.id}">تسليم المرحلة</button></div>`) : ''}`;
+    const state = `<span class="stg-state st-${esc(s.status)}">${esc(STATUS_LABEL[s.status] || s.status)}</span>`;
+    if (done) return `<details class="stg stg-done" id="st-${s.id}"><summary><span class="stg-no">${num}</span><span class="stg-t">${esc(s.title)}</span>${state}</summary><div class="stg-in">${body}</div></details>`;
+    return `<section class="stg" id="st-${s.id}">
+      <div class="stg-head"><span class="stg-no">${num}</span><div class="stg-hx"><div class="stg-t">${esc(s.title)}</div>
+      <div class="stg-meta">${state}${s.due_at ? ` · ${s.status === 'returned' ? 'مهلة الإعادة تنتهي' : 'ينتهي'} ${dual(s.due_at, true)}` : ''}</div></div></div>
+      ${countdown(s, true)}
+      ${body}
+    </section>`;
   }).join('');
 
   const locked = (total || 0) - stages.length;
 
   $app.innerHTML = `
     <p class="small"><a href="#/">← قضاياي</a></p>
-    <h1>${esc(a.title)}</h1>
+    <h1 class="case-h1">${esc(a.title)}</h1>
     <p class="muted">دورك في هذه القضية: <strong>${esc(ROLE_LABEL[a.role])}</strong> · ${esc(a.sections?.title || '')}</p>
     ${a.final_score != null && (a.score_visible !== false || a.final_note) ? `<div class="feedback">${a.score_visible !== false ? `<strong>درجة القضية: ${gradeText(a)}</strong>` : '<strong>التعليق الختامي لأستاذ المقرر</strong>'}${a.final_note ? `<div style="white-space:pre-wrap">${esc(a.final_note)}</div>` : ''}</div>` : ''}
     <div class="tabs"><a href="javascript:void 0" data-tab="file" class="on">ملف القضية</a><a href="javascript:void 0" data-tab="stages">المراحل</a><a href="javascript:void 0" data-tab="ask">الاستفسارات</a></div>
     <section data-pane="file">
-      ${sc.facts_html ? `<div class="card"><h2 style="margin-top:0">الوقائع</h2>${clean(sc.facts_html)}</div>` : ''}
-      ${(sc.documents || []).length ? `<div class="card"><h2 style="margin-top:0">المستندات</h2>${docs(sc.documents)}</div>` : ''}
+      <div class="file">${sc.facts_html ? `<div class="sec"><div class="sec-lb">الوقائع</div><div class="sec-bd">${clean(sc.facts_html)}</div></div>` : ''}
+      ${(sc.documents || []).length ? `<div class="sec"><div class="sec-lb">المستندات</div><div class="sec-bd">${docs(sc.documents)}</div></div>` : ''}</div>
     </section>
-    <section data-pane="stages" class="hidden">${stageHtml}${locked > 0 ? `<div class="card muted">تبقّى ${locked} من المراحل، تُفتح بعد اجتياز ما قبلها.</div>` : ''}</section>
+    <section data-pane="stages" class="hidden">${stageHtml}${locked > 0 ? `<p class="stg-rest">تبقّى ${locked.toLocaleString('ar-EG')} من المراحل، تُفتح بعد اجتياز ما قبلها.</p>` : ''}</section>
     <section data-pane="ask" class="hidden">
       <div class="card"><h3 style="margin-top:0">استفسار جديد لأستاذ المقرر</h3>
         <label>المرحلة (اختياري)</label><select id="iq-stage"><option value="">عام</option>${stages.map(s => `<option value="${s.stage_no}">المرحلة ${s.stage_no}</option>`).join('')}</select>
@@ -633,7 +641,7 @@ async function sectionData(id) {
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
   const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'توزيع القضايا'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
-  const head = `<p class="small"><a href="#/">← الشعب الدراسية</a></p><h1>${esc(sec.title)}</h1>
+  const head = `<p class="small"><a href="#/">← الشعب الدراسية</a></p><h1 class="case-h1">${esc(sec.title)}</h1>
     <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
   const name = sid => { const m = members.find(m => m.student_id === sid); return m?.profiles?.full_name || m?.profiles?.email || '—'; };
@@ -644,7 +652,7 @@ async function sectionPage(id, tab) {
     const rows = members.map((m, i) => {
       const cells = seqs.map(sq => {
         const a = asg.find(a => a.student_id === m.student_id && a.sequence === sq);
-        if (!a) return '<td><span class="muted small">لم يبدأ</span></td>';
+        if (!a) return '<td><span class="mx-empty" title="لم يبدأ">—</span></td>';
         const st = stages.filter(s => s.assignment_id === a.id);
         const dots = st.map(s => {
           const late = s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at);
@@ -653,11 +661,12 @@ async function sectionPage(id, tab) {
         const done = st.length && st.every(s => DONE.includes(s.status));
         const late = st.some(s => s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at));
         let lab;
-        if (done) lab = `<div class="small" style="color:var(--accent);font-weight:700">✓ انتهى${present ? '' : a.final_score != null ? ' · ' + gradeText(a) : ' · بانتظار الدرجة'}</div>`;
+        if (done) lab = `<div class="mx-f mx-done">تمّت${present ? '' : a.final_score != null ? `<span class="mx-tag">${gradeText(a)}</span>` : '<span class="mx-tag">بلا درجة</span>'}</div>`;
         else {
           const k = st.findIndex(s => !DONE.includes(s.status));
           const rs = st[k]?.status === 'returned';
-          lab = `<div class="small" style="font-weight:700${late ? ';color:var(--bad)' : rs ? ';color:var(--resub)' : ''}">${rs ? 'مهلة إعادة' : 'حالياً'} · المرحلة ${k + 1} من ${st.length}${rs && st[k].due_at && !present ? ` · حتى ${dual(st[k].due_at)}` : ''}${late ? ' · متأخر' : ''}</div>`;
+          const frac = `${(k + 1).toLocaleString('ar-EG')}/${st.length.toLocaleString('ar-EG')}`;
+          lab = `<div class="mx-f${late ? ' mx-late' : rs ? ' mx-rs' : ''}">${frac}${rs ? '<span class="mx-tag">إعادة</span>' : ''}${late ? '<span class="mx-tag">متأخر</span>' : ''}</div>`;
         }
         const nRs = st.reduce((t, s) => t + (s.resubmits || 0), 0);
         if (nRs && !present) lab += `<div class="small" style="color:var(--resub)">مرات الإعادة: ${nRs}</div>`;
