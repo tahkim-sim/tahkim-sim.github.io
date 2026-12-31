@@ -4,7 +4,7 @@
 <path d="M3 12q9.5-4 19.5 1.5q10-5.5 19.5-1.5v22q-9.5-4-19.5 1.5q-10-5.5-19.5-1.5z"/><path d="M22.5 13.5v22"/>
 <path d="M8 18q5-1.5 10 .5M8 23q5-1.5 10 .5M27 18.5q5-2 10-.5M27 23.5q5-2 10-.5" stroke-width="1.6"/>
 </g>
-<path d="M48 6v32" stroke="#6fae8d" stroke-width="1.4"/>
+<path d="M48 6v32" stroke="#b8955a" stroke-width="1.4"/>
 <g transform="translate(2 0)">
 <path d="M22 7v28"/><circle cx="22" cy="7" r="1.4" fill="#104631"/><path d="M8 12h28"/>
 <path d="M8 12l-5 10M8 12l5 10M36 12l-5 10M36 12l5 10"/>
