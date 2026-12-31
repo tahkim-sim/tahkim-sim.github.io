@@ -263,3 +263,9 @@ h1{color:var(--accent-dark)}
 .stg>.card.staff-only,.stg-in>.card.staff-only{border-radius:4px}
 .mail-tip{border-color:#e6d6b3;background:#fdf9f0}
 .mail-tip .btn{white-space:nowrap}
+.b-failed{background:var(--bad-soft);color:var(--bad)}
+.d-failed,.q-failed{background:var(--bad)!important}
+.st-failed{color:var(--bad)}
+.stg-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid #eee7d8}
+.btn.ghost.bad-ghost{color:var(--bad);border-color:#e9a3a3}
+.btn.ghost.bad-ghost:hover{background:var(--bad-soft)}
