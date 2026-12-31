@@ -26,10 +26,10 @@ const PLAN = [
 const weeksText = p => (p.weeks.includes('–') ? 'الأسبوعان ' : 'الأسبوع ') + p.weeks;
 const stagesText = p => p.st.length === 1 ? 'مرحلة واحدة' : p.st.length === 2 ? 'مرحلتان' : `${p.st.length} مراحل`;
 const planOf = sq => PLAN.find(p => p.seq === sq);
-const DONE = ['approved', 'approved_with_notes'];
+const DONE = ['approved', 'approved_with_notes', 'failed'];
 const STATUS_LABEL = {
   locked: 'مقفلة', open: 'لم تُسلَّم بعد', submitted: 'قيد مراجعة أستاذ المقرر',
-  approved: 'مجتازة', approved_with_notes: 'مجتازة مع ملاحظات', returned: 'مطلوب إعادة'
+  approved: 'مجتازة', approved_with_notes: 'مجتازة مع ملاحظات', returned: 'مطلوب إعادة', failed: 'لم يجتز'
 };
 const STAFF_STATUS_LABEL = { ...STATUS_LABEL, open: 'لم يسلّم', submitted: 'بانتظار مراجعتك', returned: 'في مهلة الإعادة' };
 // مهلة الإعادة الافتراضية: ثلاثة أيام للمراحل الثقيلة، ويومان لغيرها
@@ -476,14 +476,15 @@ async function studentCase(id) {
         ${r ? `<div class="feedback ${r.decision === 'returned' ? 'returned' : ''}"><strong>قرار أستاذ المقرر: ${esc(DECISION_LABEL[r.decision])}</strong>${marksHtml(r.criteria_marks)}<div style="white-space:pre-wrap">${esc(r.feedback || '')}</div></div>` : ''}
       </details>`;
     }).join('');
-    const canWrite = ['open', 'returned'].includes(s.status);
+    const canWrite = ['open', 'returned'].includes(s.status) && !a.closed_at;
     const d = drafts.find(x => x.stage_id === s.id);
     const late = s.due_at && new Date() > new Date(s.due_at);
-    const done = ['approved', 'approved_with_notes'].includes(s.status);
+    const done = ['approved', 'approved_with_notes', 'failed'].includes(s.status);
     const num = Number(s.stage_no).toLocaleString('ar-EG');
     const sec = (label, body) => body ? `<div class="sec"><div class="sec-lb">${label}</div><div class="sec-bd">${body}</div></div>` : '';
     const docsList = (s.documents || []).length ? docs(s.documents) : '';
     const body = `
+      ${s.status === 'failed' ? sec('القرار', `<strong style="color:var(--bad)">لم يجتز</strong>${s.close_note ? ` · ${esc(s.close_note)}` : ''}`) : ''}
       ${sec('المطلوب', clean(s.task))}
       ${sec('المعايير', (s.criteria || []).length ? `<ul class="crit">${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '')}
       ${sec('المستندات', docsList)}
@@ -517,6 +518,7 @@ async function studentCase(id) {
     <p class="small"><a href="#/">← قضاياي</a></p>
     <h1 class="case-h1">${esc(a.title)}</h1>
     <p class="muted">دورك في هذه القضية: <strong>${esc(ROLE_LABEL[a.role])}</strong> · ${esc(a.sections?.title || '')}</p>
+    ${a.closed_at ? '<div class="feedback returned"><strong>أغلق أستاذ المقرر هذه القضية</strong><div>لا يمكن التسليم في مراحلها، ويبقى ما سلّمته محفوظاً.</div></div>' : ''}
     ${a.final_score != null && (a.score_visible !== false || a.final_note) ? `<div class="feedback">${a.score_visible !== false ? `<strong>درجة القضية: ${gradeText(a)}</strong>` : '<strong>التعليق الختامي لأستاذ المقرر</strong>'}${a.final_note ? `<div style="white-space:pre-wrap">${esc(a.final_note)}</div>` : ''}</div>` : ''}
     <div class="tabs"><a href="javascript:void 0" data-tab="file" class="on">ملف القضية</a><a href="javascript:void 0" data-tab="stages">المراحل</a><a href="javascript:void 0" data-tab="ask">الاستفسارات</a></div>
     <section data-pane="file">
@@ -694,10 +696,11 @@ async function sectionPage(id, tab) {
       const label = present && !sectionPage._names ? `طالب ${i + 1}` : esc(m.profiles?.full_name || m.profiles?.email);
       return `<tr><td>${label}</td>${cells}</tr>`;
     }).join('');
-    const legend = ['locked', 'open', 'submitted', 'approved', 'returned'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
+    const legend = ['locked', 'open', 'submitted', 'approved', 'returned', 'failed'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
     const temps = present ? [] : await q(sb.from('case_templates').select('id,content'));
     const th = sq => { const p = planOf(sq); const a = asg.find(a => a.sequence === sq); const have = temps.some(t => t.content?.role === p?.role); return `<th>${present || !p ? `القضية ${sq}` : `<a href="#/plan/${id}/${sq}" title="عرض القضية وتعديلها">القضية ${sq}</a>${have ? '' : '<div class="small" style="color:var(--warn)">لم تُكتب هذه القضية بعد</div>'}`}<div class="small muted">${esc(ROLE_LABEL[p?.role || a?.role] || '')}</div>${p ? `<div class="small muted">${weeksText(p)}</div>` : ''}</th>`; };
     $app.innerHTML = (present ? `<h1>${esc(sec.title)}</h1>` : head) + `
+      ${sec.no_wait && !present ? `<div class="feedback returned" style="margin-bottom:10px"><strong>التقدّم دون انتظار التقييم مفعّل</strong> · تُفتح للطلاب المرحلة التالية فور التسليم. <a href="#/section/${id}/students">إيقافه</a></div>` : ''}
       <div class="spread"><div>${legend} &nbsp; <span class="small"><span class="dot d-open" style="outline:2px solid var(--bad)"></span> متأخر</span> &nbsp; <span class="small"><span class="dot d-approved rs"></span> مرّت بإعادة</span></div>
       <div class="row">${present ? `<button class="btn ghost" id="names">${sectionPage._names ? 'إخفاء الأسماء' : 'إظهار الأسماء'}</button><a class="btn ghost" href="#/section/${id}/matrix" style="text-decoration:none">خروج من وضع العرض</a>` : `<a href="#/section/${id}/present">وضع العرض للقاء الأسبوعي</a> · <button class="btn ghost" id="export">تصدير الدرجات (Excel)</button>`}</div></div>
       <div class="card" style="overflow:auto;padding:0;margin-top:12px"><table class="matrix"><tr><th>الطالب</th>${seqs.map(th).join('')}</tr>${rows || `<tr><td colspan="${seqs.length + 1}" class="muted">لا طلاب بعد.</td></tr>`}</table></div>`;
@@ -745,6 +748,9 @@ async function sectionPage(id, tab) {
     h += '<div class="card"><div class="spread"><div><strong>خريطة القضايا عند الطلاب</strong><div class="small muted">تُظهر للطالب أرقام القضايا السبع وأدوارها وموضعه منها، دون أي تفاصيل أخرى.</div></div>' +
       '<div class="row">' + (sec.show_map ? '<span class="badge b-approved">ظاهرة</span>' : '<span class="badge b-locked">مخفية</span>') +
       '<button class="btn ghost" id="map-toggle">' + (sec.show_map ? 'إخفاء الخريطة' : 'إظهار الخريطة') + '</button></div></div></div>';
+    h += '<div class="card"><div class="spread"><div><strong>التقدّم دون انتظار التقييم</strong><div class="small muted">عند تشغيله تُفتح للطالب المرحلة التالية فور تسليمه، وتبقى المسلّمة بانتظار مراجعتك. يناسب غيابك المؤقت كالسفر، وأوقفه عند عودتك.</div></div>' +
+      '<div class="row">' + (sec.no_wait ? '<span class="badge b-late">مفعّل</span>' : '<span class="badge b-locked">موقوف</span>') +
+      '<button class="btn ghost" id="nowait-toggle">' + (sec.no_wait ? 'إيقاف' : 'تشغيل') + '</button></div></div></div>';
     h += '<h2>طلبات الانضمام' + (pending.length ? ' (' + pending.length + ')' : '') + '</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>التاريخ</th><th></th></tr>';
     h += pending.map(r => '<tr><td>' + esc(r.full_name) + '</td><td dir="ltr">' + esc(r.university_id) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-approve="' + r.id + '">قبول</button><button class="btn ghost" data-reject="' + r.id + '">رفض</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلبات جديدة.</td></tr>';
     h += '</table></div>';
@@ -766,7 +772,7 @@ async function sectionPage(id, tab) {
           <div><label>الفصل الدراسي</label><input id="se-term" value="${esc(sec.term || '')}" placeholder="مثل: الفصل الثاني 1448هـ"></div>
           <div><label>تاريخ البداية</label><input id="se-start" type="date" value="${esc(sec.starts_on || '')}"></div>
           <div><label>تاريخ النهاية</label><input id="se-end" type="date" value="${esc(sec.ends_on || '')}"></div>
-          <div><label>أستاذ المقرر</label><select id="se-inst">${staffL.map(x => `<option value="${x.id}" ${x.id === sec.instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div>
+          <div><label>أستاذ المقرر</label><select id="se-inst">${[].concat(staffL || []).map(x => `<option value="${x.id}" ${x.id === sec.instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div>
         </div>
         <div class="row" style="margin-top:10px"><button class="btn" id="se-save">حفظ</button></div></details>`;
     }
@@ -777,6 +783,10 @@ async function sectionPage(id, tab) {
       if (!v('se-title') || !v('se-start') || !v('se-end')) return toast('اكتب اسم الشعبة وتاريخي البداية والنهاية.');
       if (v('se-end') < v('se-start')) return toast('تاريخ النهاية قبل تاريخ البداية.');
       try { seSave.disabled = true; await q(sb.from('sections').update({ title: v('se-title'), course_code: v('se-code') || null, term: v('se-term') || null, starts_on: v('se-start'), ends_on: v('se-end'), instructor_id: v('se-inst') }).eq('id', id)); toast('حُفظت بيانات الشعبة.'); sectionPage(id, 'students'); } catch (e) { seSave.disabled = false; fail(e); }
+    };
+    document.getElementById('nowait-toggle').onclick = async () => {
+      if (!sec.no_wait && !await ask('<h3>التقدّم دون انتظار التقييم</h3><p>ستُفتح لكل طالب في الشعبة المرحلة التالية فور تسليمه، وتُسند إليه القضية التالية إذا سلّم آخر مرحلة. ولا يُغلق ما فُتح لهم عند إيقافه.</p>', 'تشغيل')) return;
+      try { await q(sb.from('sections').update({ no_wait: !sec.no_wait }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); }
     };
     document.getElementById('map-toggle').onclick = async () => { try { await q(sb.from('sections').update({ show_map: !sec.show_map }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
     document.getElementById('j-toggle').onclick = async () => { try { await q(sb.from('sections').update({ join_open: !sec.join_open }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
@@ -1132,6 +1142,8 @@ async function staffAssignment(id) {
       ${sec('المعايير', (s.criteria || []).length ? `<ul class="crit">${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '')}
       ${sec('المستندات', (s.documents || []).map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join(''))}
       ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير أستاذ المقرر التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>المسائل الدقيقة في هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
+      ${['open', 'returned', 'submitted'].includes(s.status) ? `<div class="stg-actions"><button class="btn ghost bad-ghost" data-fail="${s.id}" data-no="${s.stage_no}">لم يجتز وإغلاق المرحلة</button><span class="small muted">ولو لم يسلّم، كأن يتأخر عن الموعد</span></div>` : ''}
+      ${s.status === 'failed' ? `<div class="sec"><div class="sec-lb">القرار</div><div class="sec-bd"><strong style="color:var(--bad)">لم يجتز</strong>${s.close_note ? ` · ${esc(s.close_note)}` : ''}<div style="margin-top:6px"><button class="btn ghost" data-reopen="${s.id}">التراجع وإعادة فتح المرحلة</button></div></div></div>` : ''}
       <details class="stg-set"><summary>إعدادات المرحلة: الموعد والحالة والمهمة والمعايير والأحداث الطارئة</summary>
       <div class="grid">
         <div><label>الموعد النهائي</label><input type="datetime-local" data-due="${s.id}" value="${s.due_at ? new Date(new Date(s.due_at) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ''}">${!s.due_at && s.duration_days ? `<div class="small muted">يُحسب عند انفتاح المرحلة</div>` : ''}</div>
@@ -1181,7 +1193,8 @@ async function staffAssignment(id) {
       <div class="row" style="margin-top:8px"><button class="btn" id="fin-go">اعتماد الدرجة</button></div></div></details>` : '<p class="muted small" style="margin:0">تظهر هنا خانة الدرجة بعد اجتياز آخر مرحلة، ومعها ملخص أداء الطالب.</p>'}</div>`;
 
   $app.innerHTML = `<p class="small"><a href="#/section/${a.section_id}/matrix">← ${esc(a.sections?.title)}</a></p>
-    <h1 class="case-h1">${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · الدرجة العظمى للقضية: ${Number(a.max_score)}</p>
+    <h1 class="case-h1">${esc(a.title)}</h1><div class="spread"><p class="muted" style="margin:0">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · الدرجة العظمى للقضية: ${Number(a.max_score)}</p>
+    <span class="row">${a.closed_at ? '<span class="badge b-failed">القضية مغلقة على الطالب</span><button class="btn ghost" id="case-close">إعادة فتح القضية</button>' : '<button class="btn ghost bad-ghost" id="case-close">إغلاق القضية على الطالب</button>'}</span></div>
     <details class="card"><summary>ملف القضية كما يراه الطالب: الوقائع والمستندات <span class="vis-chip">يراه الطالب</span></summary>
       ${a.student_content?.facts_html ? `<h3>الوقائع</h3>${clean(a.student_content.facts_html)}` : ''}
       ${(a.student_content?.documents || []).length ? `<h3>المستندات</h3>${a.student_content.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}</details>
@@ -1212,6 +1225,24 @@ async function staffAssignment(id) {
     const st = stages.find(x => x.id === i.dataset.status);
     upd(i.dataset.status, { status: i.value, ...(i.value === 'open' ? { opened_at: new Date().toISOString(), ...(!st.due_at && st.duration_days ? { due_at: dueFrom(new Date(), st.duration_days).toISOString() } : {}) } : {}) });
   });
+  $app.querySelectorAll('[data-fail]').forEach(b => b.onclick = async () => {
+    const ok = await ask(`<h3>لم يجتز المرحلة ${b.dataset.no}</h3><p>تُغلق المرحلة على هذا الطالب وحده، فلا يستطيع التسليم فيها، ويصله إشعار بالقرار.</p>
+      <label>سبب القرار (يراه الطالب)</label><textarea id="fail-note">لم يجتز المرحلة لعدم التسليم في الموعد.</textarea>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:400"><input type="checkbox" id="fail-next" style="width:auto" checked> فتح المرحلة التالية له ليكمل القضية</label>`, 'لم يجتز وإغلاق', true);
+    if (!ok) return;
+    const note = document.getElementById('fail-note').value, next = document.getElementById('fail-next').checked;
+    try { await q(sb.rpc('fail_stage', { p_stage: b.dataset.fail, p_note: note, p_open_next: next })); toast('أُغلقت المرحلة بقرار «لم يجتز».'); staffAssignment(id); } catch (e) { fail(e); }
+  });
+  $app.querySelectorAll('[data-reopen]').forEach(b => b.onclick = async () => {
+    if (!await ask('<h3>إعادة فتح المرحلة</h3><p>يُلغى قرار «لم يجتز»، وتُفتح المرحلة للطالب بمهلة يومين من الآن.</p>', 'إعادة الفتح')) return;
+    try { await q(sb.rpc('reopen_stage', { p_stage: b.dataset.reopen, p_days: 2 })); toast('أُعيد فتح المرحلة.'); staffAssignment(id); } catch (e) { fail(e); }
+  });
+  const cc = document.getElementById('case-close');
+  if (cc) cc.onclick = async () => {
+    const closing = !a.closed_at;
+    if (!await ask(closing ? '<h3>إغلاق القضية على الطالب</h3><p>لا يستطيع الطالب التسليم في أي مرحلة من هذه القضية، ويبقى ما سلّمه محفوظاً، ويمكنك رصد درجته. ويصله إشعار بالإغلاق.</p>' : '<h3>إعادة فتح القضية</h3><p>يعود الطالب إلى التسليم في مراحلها المفتوحة.</p>', closing ? 'إغلاق القضية' : 'إعادة الفتح', closing)) return;
+    try { await q(sb.from('case_assignments').update({ closed_at: closing ? new Date().toISOString() : null }).eq('id', id)); toast(closing ? 'أُغلقت القضية على الطالب.' : 'أُعيد فتح القضية.'); staffAssignment(id); } catch (e) { fail(e); }
+  };
   $app.querySelectorAll('[data-savestage]').forEach(b => b.onclick = () => {
     const sid = b.dataset.savestage;
     upd(sid, { task: $app.querySelector(`[data-task="${sid}"]`).value, criteria: $app.querySelector(`[data-crit="${sid}"]`).value.split('\n').map(x => x.trim()).filter(Boolean) });
