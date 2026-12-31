@@ -1083,21 +1083,23 @@ async function staffAssignment(id) {
     const m = last && metrics.find(m => m.submission_id === last.id);
     const draft = last && revs.filter(r => r.submission_id === last.id && !r.released).pop();
     const done = last && revs.find(r => r.submission_id === last.id && r.released);
-    return `<div class="card">
-      <div class="spread"><h3 style="margin:0">المرحلة ${s.stage_no}: ${esc(s.title)}</h3><span>${resubmitBadge(s)} ${badge(s.status, STAFF_STATUS_LABEL)}</span></div>
-      ${s.status === 'returned' && s.due_at ? `<div class="small" style="color:var(--resub)">مهلة الإعادة حتى ${dual(s.due_at, true)}</div>` : ''}
-      <div class="grid" style="margin-top:6px">
+    const num = Number(s.stage_no).toLocaleString('ar-EG');
+    const sec = (label, body) => body ? `<div class="sec"><div class="sec-lb">${label}</div><div class="sec-bd">${body}</div></div>` : '';
+    const isDone = DONE.includes(s.status) && !(last && !done);
+    const state = `<span class="stg-state st-${esc(s.status)}">${esc(STAFF_STATUS_LABEL[s.status] || s.status)}</span>`;
+    const headInner = `<span class="stg-no">${num}</span><div class="stg-hx"><div class="stg-t">${esc(s.title)}</div><div class="stg-meta">${state}${s.resubmits ? ` · أُعيدت ${Number(s.resubmits).toLocaleString('ar-EG')}` : ''}${s.due_at ? ` · ${s.status === 'returned' ? 'مهلة الإعادة حتى' : 'ينتهي'} ${dual(s.due_at, true)}` : ''}</div></div>`;
+    return `<${isDone ? 'details' : 'section'} class="stg${isDone ? ' stg-done' : ''}">
+      ${isDone ? `<summary><span class="stg-no">${num}</span><span class="stg-t">${esc(s.title)}</span>${state}</summary><div class="stg-in">` : `<div class="stg-head">${headInner}</div>`}
+      ${sec('المطلوب', clean(s.task))}
+      ${sec('المعايير', (s.criteria || []).length ? `<ul class="crit">${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '')}
+      ${sec('المستندات', (s.documents || []).map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join(''))}
+      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير أستاذ المقرر التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>المسائل الدقيقة في هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
+      <details class="stg-set"><summary>إعدادات المرحلة: الموعد والحالة والمهمة والمعايير والأحداث الطارئة</summary>
+      <div class="grid">
         <div><label>الموعد النهائي</label><input type="datetime-local" data-due="${s.id}" value="${s.due_at ? new Date(new Date(s.due_at) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ''}">${!s.due_at && s.duration_days ? `<div class="small muted">يُحسب عند انفتاح المرحلة</div>` : ''}</div>
         <div><label>مدة المرحلة بالأيام</label><input type="number" min="1" data-days="${s.id}" value="${s.duration_days || ''}"></div>
         <div><label>الحالة</label><select data-status="${s.id}">${Object.keys(STAFF_STATUS_LABEL).map(k => `<option value="${k}" ${k === s.status ? 'selected' : ''}>${STAFF_STATUS_LABEL[k]}</option>`).join('')}</select></div>
       </div>
-      <div class="student-view">
-        <h3>المطلوب من الطالب <span class="vis-chip">يراه الطالب</span></h3><div>${clean(s.task)}</div>
-        ${(s.criteria || []).length ? `<h3>معايير التقييم <span class="vis-chip">يراها الطالب</span></h3><ul>${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
-        ${(s.documents || []).length ? `<h3>مستندات المرحلة <span class="vis-chip">يراها الطالب</span></h3>${s.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}
-      </div>
-      ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير أستاذ المقرر التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>المسائل الدقيقة في هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
-      <details style="margin-top:8px"><summary>تعديل المهمة والمعايير وإضافة حدث طارئ</summary>
         <label>المهمة <span class="vis-chip">يراها الطالب</span></label><textarea data-task="${s.id}">${esc(s.task)}</textarea>
         <label>معايير التقييم (كل معيار في سطر) <span class="vis-chip">يراها الطالب</span></label><textarea data-crit="${s.id}">${esc((s.criteria || []).join('\n'))}</textarea>
         <div class="staff-only"><span class="so-chip">يظهر لك فقط</span><label>معايير أستاذ المقرر التفصيلية (كل معيار في سطر)</label><textarea data-scrit="${s.stage_no}">${esc(((k.stage_criteria || {})[s.stage_no] || []).join('\n'))}</textarea></div>
@@ -1107,10 +1109,10 @@ async function staffAssignment(id) {
         <textarea data-evt-body="${s.id}" placeholder="نص المستند كما يصل إلى الطالب"></textarea>
         <div class="row" style="margin-top:8px"><button class="btn ghost" data-addevt="${s.id}">إضافة إلى مستندات المرحلة</button></div>
       </details>
-      ${ss.length ? `<h3>التسليم${ss.length > 1 ? 'ات' : ''}</h3>` + simHtml(sim[s.id]) + ss.map(x => {
+      ${ss.length ? `<div class="sec"><div class="sec-lb">${ss.length > 1 ? 'التسليمات' : 'التسليم'}</div><div class="sec-bd">` + simHtml(sim[s.id]) + ss.map(x => {
         const mm = metrics.find(m => m.submission_id === x.id);
         return `<details class="doc" ${x === last ? 'open' : ''}><summary>النسخة ${x.version} · ${dual(x.submitted_at, true)} ${x.is_late ? `<span class="badge b-late">متأخر ${lateBy(s.due_at, x.submitted_at)}</span>` : ''} · <span class="so-inline">نسبة اللصق: <strong>${mm ? mm.paste_ratio + '%' : '—'}</strong> · وقت الكتابة الفعلي: <strong>${mm ? (mm.active_seconds >= 60 ? fmtLeft(mm.active_seconds * 1000) : 'أقل من دقيقة') : '—'}</strong></span></summary><div class="rendered">${clean(x.body)}</div></details>`;
-      }).join('') : '<p class="muted small">لم يسلّم بعد.</p>'}
+      }).join('') + '</div></div>' : '<div class="sec"><div class="sec-lb">التسليم</div><div class="sec-bd muted">لم يسلّم بعد.</div></div>'}
       ${last && !done ? `<div class="card staff-only">
         <span class="so-chip">يظهر لك فقط حتى تعتمده</span><h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
         <div class="grid"><div><label>القرار</label><div class="dec-row"><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select>${(s.criteria || []).length ? `<label class="mark-all"><input type="checkbox" data-markall="${last.id}" ${s.criteria.every((c, i) => ((draft?.criteria_marks || [])[i] || {}).met) ? 'checked' : ''}> اختيار الكل</label>` : ''}</div></div>
@@ -1119,7 +1121,7 @@ async function staffAssignment(id) {
         <label>ملاحظات عامة للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
         <div class="row" style="margin-top:8px"><button class="btn" data-release="${last.id}" data-draft="${draft?.id || ''}">اعتماد وإرسال للطالب</button></div></div>` : ''}
       ${done ? `<div class="feedback ${done.decision === 'returned' ? 'returned' : ''}"><strong>${esc(DECISION_LABEL[done.decision])}</strong> · ${dual(done.released_at, true)}${marksHtml(done.criteria_marks)}<div style="white-space:pre-wrap">${esc(done.feedback || '')}</div></div>` : ''}
-    </div>`;
+    ${isDone ? '</div></details>' : '</section>'}`;
   }).join('');
 
   // درجة القضية: تظهر بعد اجتياز كل المراحل، مع ملخص الأداء
@@ -1141,7 +1143,7 @@ async function staffAssignment(id) {
       <div class="row" style="margin-top:8px"><button class="btn" id="fin-go">اعتماد الدرجة</button></div></div></details>` : '<p class="muted small" style="margin:0">تظهر هنا خانة الدرجة بعد اجتياز آخر مرحلة، ومعها ملخص أداء الطالب.</p>'}</div>`;
 
   $app.innerHTML = `<p class="small"><a href="#/section/${a.section_id}/matrix">← ${esc(a.sections?.title)}</a></p>
-    <h1>${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · الدرجة العظمى للقضية: ${Number(a.max_score)}</p>
+    <h1 class="case-h1">${esc(a.title)}</h1><p class="muted">${esc(a.profiles?.full_name || a.profiles?.email)} · ${esc(ROLE_LABEL[a.role])} · الدرجة العظمى للقضية: ${Number(a.max_score)}</p>
     <details class="card"><summary>ملف القضية كما يراه الطالب: الوقائع والمستندات <span class="vis-chip">يراه الطالب</span></summary>
       ${a.student_content?.facts_html ? `<h3>الوقائع</h3>${clean(a.student_content.facts_html)}` : ''}
       ${(a.student_content?.documents || []).length ? `<h3>المستندات</h3>${a.student_content.documents.map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('')}` : ''}</details>
