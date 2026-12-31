@@ -1088,7 +1088,7 @@ async function staffAssignment(id) {
         <span class="so-chip">يظهر لك فقط حتى تعتمده</span><h3 style="margin-top:0">قرارك ${draft?.source === 'claude_draft' ? '<span class="badge b-open">مسودة من Claude</span>' : ''}</h3>
         <div class="grid"><div><label>القرار</label><select data-dec="${last.id}"><option value="">اختر</option>${Object.entries(DECISION_LABEL).map(([k, v]) => `<option value="${k}" ${draft?.decision === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
           <div data-rsbox="${last.id}" ${draft?.decision === 'returned' ? '' : 'hidden'}><label>مهلة الإعادة بالأيام</label><input type="number" min="1" max="14" data-rsdays="${last.id}" value="${draft?.resubmit_days || resubmitDefault(s)}"><div class="small muted">تُحسب من لحظة اعتماد القرار</div></div></div>
-        ${(s.criteria || []).length ? `<label>معايير التقييم: ضع علامة صح أمام المعيار المتحقق</label><div data-marks="${last.id}">${s.criteria.map((c, i) => { const d = (draft?.criteria_marks || [])[i] || {}; return `<div class="mark-row" data-text="${esc(c)}"><label class="mark-line"><input type="checkbox" ${d.met ? 'checked' : ''}><span>${esc(c)}</span></label><button type="button" class="linkish" data-addnote ${d.note ? 'hidden' : ''}>+ إضافة ملاحظة</button><textarea placeholder="ملاحظة على هذا المعيار، يراها الطالب بعد الاعتماد" ${d.note ? '' : 'hidden'}>${esc(d.note || '')}</textarea></div>`; }).join('')}</div>` : ''}
+        ${(s.criteria || []).length ? `<div class="spread" style="margin-top:10px"><label style="margin:0">معايير التقييم: ضع علامة صح أمام المعيار المتحقق</label><label class="mark-all"><input type="checkbox" data-markall="${last.id}" ${s.criteria.every((c, i) => ((draft?.criteria_marks || [])[i] || {}).met) ? 'checked' : ''}> اختيار الكل</label></div><div data-marks="${last.id}">${s.criteria.map((c, i) => { const d = (draft?.criteria_marks || [])[i] || {}; return `<div class="mark-row" data-text="${esc(c)}"><label class="mark-line"><input type="checkbox" ${d.met ? 'checked' : ''}><span>${esc(c)}</span></label><button type="button" class="linkish" data-addnote ${d.note ? 'hidden' : ''}>+ إضافة ملاحظة</button><textarea placeholder="ملاحظة على هذا المعيار، يراها الطالب بعد الاعتماد" ${d.note ? '' : 'hidden'}>${esc(d.note || '')}</textarea></div>`; }).join('')}</div>` : ''}
         <label>ملاحظات عامة للطالب</label><textarea data-fb="${last.id}" style="min-height:120px">${esc(draft?.feedback || '')}</textarea>
         <div class="row" style="margin-top:8px"><button class="btn" data-release="${last.id}" data-draft="${draft?.id || ''}">اعتماد وإرسال للطالب</button></div></div>` : ''}
       ${done ? `<div class="feedback ${done.decision === 'returned' ? 'returned' : ''}"><strong>${esc(DECISION_LABEL[done.decision])}</strong> · ${dual(done.released_at, true)}${marksHtml(done.criteria_marks)}<div style="white-space:pre-wrap">${esc(done.feedback || '')}</div></div>` : ''}
@@ -1159,6 +1159,13 @@ async function staffAssignment(id) {
     await upd(sid, { documents: docs }); staffAssignment(id);
   });
   $app.querySelectorAll('[data-dec]').forEach(sel => sel.onchange = () => { const box = $app.querySelector(`[data-rsbox="${sel.dataset.dec}"]`); if (box) box.hidden = sel.value !== 'returned'; });
+  $app.querySelectorAll('[data-markall]').forEach(all => {
+    const box = $app.querySelector(`[data-marks="${all.dataset.markall}"]`); if (!box) return;
+    const items = [...box.querySelectorAll('.mark-line input')];
+    const sync = () => { const n = items.filter(i => i.checked).length; all.checked = n === items.length; all.indeterminate = n > 0 && n < items.length; };
+    all.onchange = () => { items.forEach(i => { i.checked = all.checked; }); sync(); };
+    items.forEach(i => i.addEventListener('change', sync)); sync();
+  });
   $app.querySelectorAll('[data-addnote]').forEach(b => b.onclick = () => { const t = b.nextElementSibling; b.hidden = true; t.hidden = false; t.focus(); });
   $app.querySelectorAll('[data-release]').forEach(b => b.onclick = async () => {
     const subId = b.dataset.release;
