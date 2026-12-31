@@ -607,8 +607,7 @@ async function staffHome() {
   $app.innerHTML = `<h1>الشعب الدراسية</h1>
     <div class="grid">${secs.map(s => `<a class="card" href="#/section/${s.id}" style="display:block;text-decoration:none;color:inherit">
       <div class="spread"><strong>${esc(s.title)}</strong>${s.ends_on < today ? '<span class="badge b-locked">مؤرشف</span>' : '<span class="badge b-approved">قائم</span>'}</div>
-      <div class="small muted">${esc([s.course_code, s.term].filter(Boolean).join(' · '))}</div>
-      <div class="small">من ${dual(s.starts_on)} إلى ${dual(s.ends_on)}</div></a>`).join('') || '<div class="card muted">لا توجد شعب بعد.</div>'}</div>
+      <div class="small muted">${secLine(s)}</div></a>`).join('') || '<div class="card muted">لا توجد شعب بعد.</div>'}</div>
     ${ME.role === 'supervisor' ? `<div class="card"><h2 style="margin-top:0">إنشاء شعبة جديدة</h2>
       <div class="grid">
         <div><label>اسم الشعبة</label><input id="s-title" placeholder="التدريب الميداني في التحكيم — الشعبة 1"></div>
@@ -638,13 +637,24 @@ async function sectionData(id) {
   return { sec, members, asg, stages };
 }
 
+// ما بقي من مدة الشعبة بعبارة قصيرة
+function secRemaining(sec) {
+  const day = 864e5, now = new Date(); now.setHours(0, 0, 0, 0);
+  const st = new Date(sec.starts_on + 'T00:00:00'), en = new Date(sec.ends_on + 'T23:59:59');
+  const span = (ms) => { const d = Math.ceil(ms / day); return d >= 14 ? arCount(Math.round(d / 7), 'أسبوع واحد', 'أسبوعان', 'أسابيع', 'أسبوعاً') : arCount(d, 'يوم واحد', 'يومان', 'أيام', 'يوماً'); };
+  if (now < st) return 'تبدأ بعد ' + span(st - now);
+  if (now > en) return 'انتهت';
+  return 'بقي ' + span(en - now);
+}
+const secLine = sec => [sec.course_code, sec.term, sec.starts_on && sec.ends_on ? secRemaining(sec) : ''].filter(Boolean).map(esc).join(' · ');
+
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
   const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'توزيع القضايا'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
   const claudeOk = ME.role === 'supervisor' || (await getSetting('show_claude_review')) === true;
   if (!claudeOk) { const ci = tabs.findIndex(t => t[0] === 'claude'); if (ci >= 0) tabs.splice(ci, 1); if (tab === 'claude') tab = 'matrix'; }
   const head = `<p class="small"><a href="#/">← الشعب الدراسية</a></p><h1 class="case-h1">${esc(sec.title)}</h1>
-    <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
+    <p class="muted small">${secLine(sec)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
   const name = sid => { const m = members.find(m => m.student_id === sid); return m?.profiles?.full_name || m?.profiles?.email || '—'; };
 
