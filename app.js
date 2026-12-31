@@ -1259,8 +1259,7 @@ async function adminPage() {
     <div class="card" style="padding:0"><table><tr><th>الشعبة</th><th>أستاذ المقرر</th><th>المدة</th><th>أستاذ المقرر المشارك</th><th></th></tr>
       ${secs.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.profiles?.full_name || s.profiles?.email || '')}</td><td class="small">${dual(s.starts_on)} — ${dual(s.ends_on)}</td>
         <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
-        <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>
-    <h2>سجل العمليات</h2><div class="card" id="audit"><span class="muted small">جارٍ التحميل…</span></div>`;
+        <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>`;
   document.getElementById('join-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_join_other', value: !showJoin, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('staff-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_staff_login', value: !showStaff, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('i-send').onclick = async () => {
@@ -1269,9 +1268,7 @@ async function adminPage() {
     try { await q(sb.from('staff_invites').upsert({ email, full_name, role })); await sendInvite(email, full_name); toast('أُرسلت الدعوة.'); adminPage(); } catch (e) { fail(e); }
   };
   $app.querySelectorAll('[data-co]').forEach(s => s.onchange = async () => { try { await q(sb.from('sections').update({ co_instructor_id: s.value || null }).eq('id', s.dataset.co)); toast('حُفظ.'); } catch (e) { fail(e); } });
-  const log = await q(sb.from('audit_log').select('*').order('at', { ascending: false }).limit(30));
-  const ACT = { submit: 'تسليم', release_review: 'اعتماد قرار' };
-  document.getElementById('audit').innerHTML = log.length ? `<table><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr>${log.map(l => `<tr><td class="small">${dual(l.at, true)}</td><td>${esc(ACT[l.action] || l.action)}</td><td class="small" dir="ltr">${esc(JSON.stringify(l.details || {}))}</td></tr>`).join('')}</table>` : '<span class="muted small">لا عمليات بعد.</span>';
+  // سجل العمليات مخفي من اللوحة، والتقييد مستمر في قاعدة البيانات
 }
 
 // ---------------------------------------------------------------- التشغيل
