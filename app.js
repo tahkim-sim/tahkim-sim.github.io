@@ -330,7 +330,7 @@ function renderNav() {
   const link = (href, label) => `<a href="${href}" class="${h === href || (href !== '#/' && h.startsWith(href)) ? 'on' : ''}">${label}</a>`;
   let html = '';
   if (ME.role === 'student') html += link('#/', 'قضاياي');
-  if (isStaff()) html += link('#/', 'شُعَبي') + link('#/bank', 'بنك القضايا');
+  if (isStaff()) html += link('#/', 'لوحة أستاذ المقرر') + link('#/bank', 'بنك القضايا');
   if (ME.role === 'supervisor') html += link('#/admin', 'لوحة المشرف');
   html += `<button id="bell" class="bell" aria-label="الإشعارات" title="الإشعارات"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="bdg hidden" id="bell-n"></span></button>`;
   html += `<span class="who">${esc(ME.full_name || ME.email)} · ${USER_ROLE_LABEL[ME.role]}</span><button id="logout">خروج</button>`;
@@ -595,7 +595,7 @@ async function staffHome() {
   if (ME.role !== 'supervisor') qq = qq.or(`instructor_id.eq.${ME.id},co_instructor_id.eq.${ME.id}`);
   const secs = await q(qq);
   const today = new Date().toISOString().slice(0, 10);
-  $app.innerHTML = `<h1>شُعَبي</h1>
+  $app.innerHTML = `<h1>لوحة أستاذ المقرر</h1>
     <div class="grid">${secs.map(s => `<a class="card" href="#/section/${s.id}" style="display:block;text-decoration:none;color:inherit">
       <div class="spread"><strong>${esc(s.title)}</strong>${s.ends_on < today ? '<span class="badge b-locked">مؤرشف</span>' : '<span class="badge b-approved">قائم</span>'}</div>
       <div class="small muted">${esc([s.course_code, s.term].filter(Boolean).join(' · '))}</div>
@@ -630,7 +630,7 @@ async function sectionData(id) {
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
   const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'توزيع القضايا'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
-  const head = `<p class="small"><a href="#/">← شُعَبي</a></p><h1>${esc(sec.title)}</h1>
+  const head = `<p class="small"><a href="#/">← لوحة أستاذ المقرر</a></p><h1>${esc(sec.title)}</h1>
     <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
   const name = sid => { const m = members.find(m => m.student_id === sid); return m?.profiles?.full_name || m?.profiles?.email || '—'; };
