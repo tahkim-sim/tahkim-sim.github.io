@@ -261,3 +261,5 @@ h1{color:var(--accent-dark)}
 .stg-set>summary{cursor:pointer;color:var(--gold-dark);font-size:13px}
 .stg .staff-only{margin:10px 0}
 .stg>.card.staff-only,.stg-in>.card.staff-only{border-radius:4px}
+.mail-tip{border-color:#e6d6b3;background:#fdf9f0}
+.mail-tip .btn{white-space:nowrap}
