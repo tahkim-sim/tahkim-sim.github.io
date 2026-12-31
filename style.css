@@ -196,3 +196,6 @@ details summary{cursor:pointer;font-weight:600}
 .sim a{color:inherit;text-decoration:underline}
 .mark-all{display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:700;color:var(--accent);background:#eef5f1;border:1px solid #cfe2d7;border-radius:8px;padding:3px 10px;cursor:pointer;white-space:nowrap}
 .mark-all input{width:auto;margin:0}
+.dec-row{display:flex;gap:10px;align-items:center}
+.dec-row select{flex:1;min-width:0}
+.dec-row .mark-all{padding:8px 12px}
