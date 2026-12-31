@@ -751,7 +751,27 @@ async function sectionPage(id, tab) {
     h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
       (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (firstT && noCase.includes(m.student_id) ? '<button class="btn" data-assign1="' + m.student_id + '">إسناد القضية الأولى</button>' : '') + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الشعبة</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
     h += '</table></div>';
+    if (ME.role === 'supervisor') {
+      const staffL = await q(sb.from('profiles').select('id,full_name,email').in('role', ['instructor', 'supervisor']).order('full_name'));
+      h += `<details class="card" id="sec-edit"><summary><strong>تعديل بيانات الشعبة</strong> <span class="small muted">للمشرف</span></summary>
+        <div class="grid" style="margin-top:10px">
+          <div><label>اسم الشعبة</label><input id="se-title" value="${esc(sec.title || '')}"></div>
+          <div><label>رمز المقرر</label><input id="se-code" value="${esc(sec.course_code || '')}" placeholder="مثل: قضا 4471"></div>
+          <div><label>الفصل الدراسي</label><input id="se-term" value="${esc(sec.term || '')}" placeholder="مثل: الفصل الثاني 1448هـ"></div>
+          <div><label>تاريخ البداية</label><input id="se-start" type="date" value="${esc(sec.starts_on || '')}"></div>
+          <div><label>تاريخ النهاية</label><input id="se-end" type="date" value="${esc(sec.ends_on || '')}"></div>
+          <div><label>أستاذ المقرر</label><select id="se-inst">${staffL.map(x => `<option value="${x.id}" ${x.id === sec.instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button class="btn" id="se-save">حفظ</button></div></details>`;
+    }
     $app.innerHTML = h;
+    const seSave = document.getElementById('se-save');
+    if (seSave) seSave.onclick = async () => {
+      const v = k => document.getElementById(k).value.trim();
+      if (!v('se-title') || !v('se-start') || !v('se-end')) return toast('اكتب اسم الشعبة وتاريخي البداية والنهاية.');
+      if (v('se-end') < v('se-start')) return toast('تاريخ النهاية قبل تاريخ البداية.');
+      try { seSave.disabled = true; await q(sb.from('sections').update({ title: v('se-title'), course_code: v('se-code') || null, term: v('se-term') || null, starts_on: v('se-start'), ends_on: v('se-end'), instructor_id: v('se-inst') }).eq('id', id)); toast('حُفظت بيانات الشعبة.'); sectionPage(id, 'students'); } catch (e) { seSave.disabled = false; fail(e); }
+    };
     document.getElementById('map-toggle').onclick = async () => { try { await q(sb.from('sections').update({ show_map: !sec.show_map }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
     document.getElementById('j-toggle').onclick = async () => { try { await q(sb.from('sections').update({ join_open: !sec.join_open }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
     document.getElementById('j-regen').onclick = async () => {
