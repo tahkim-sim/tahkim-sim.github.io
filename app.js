@@ -629,7 +629,7 @@ async function sectionData(id) {
 
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
-  const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'إسناد قضية'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
+  const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'توزيع القضايا'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
   const head = `<p class="small"><a href="#/">← شُعَبي</a></p><h1>${esc(sec.title)}</h1>
     <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
@@ -699,9 +699,15 @@ async function sectionPage(id, tab) {
     const resets = await q(sb.from('password_reset_requests').select('*').eq('section_id', id).eq('status', 'pending').order('created_at'));
     const pending = reqs.filter(r => r.status === 'pending');
     // القضايا المكتملة من خطة الشعبة، لزر «فتح كل القضايا»
-    const allTemps = await q(sb.from('case_templates').select('id,content').order('created_at'));
+    const allTemps = await q(sb.from('case_templates').select('id,title,content').order('created_at'));
     const openPlan = PLAN.map(p => ({ seq: p.seq, role: p.role, template: allTemps.find(t => t.content?.role === p.role && caseReady(t.content))?.id })).filter(p => p.template);
+    // الطلاب الذين لم تُسند إليهم أي قضية (ولو مخفية)
+    const anyAsg = await q(sb.from('case_assignments').select('student_id').eq('section_id', id));
+    const noCase = members.filter(m => !anyAsg.some(a => a.student_id === m.student_id)).map(m => m.student_id);
+    const firstT = allTemps.find(t => t.id === openPlan.find(p => p.seq === 1)?.template);
     let h = head;
+    if (noCase.length) h += '<div class="card"><div class="spread"><div><strong>توزيع القضية الأولى</strong><div class="small muted">' + noCase.length + ' من الطلاب لم تُسند إليهم قضية بعد. تُسند إليهم القضية الأولى وتُفتح مرحلتها الأولى من اليوم، ثم تتوالى القضايا تلقائياً.</div></div>' +
+      (firstT ? '<button class="btn" id="dist-all">إسناد القضية الأولى إلى ' + noCase.length + ' من الطلاب</button>' : '<span class="small" style="color:var(--bad)">لا توجد قضية أولى مكتملة في البنك.</span>') + '</div></div>';
     h += '<div class="card"><div class="spread"><div><span class="muted small">رمز الشعبة</span><div style="font-size:28px;font-weight:700;letter-spacing:6px" dir="ltr">' + esc(sec.join_code) + '</div></div>' +
       '<div class="row">' + (sec.join_open ? '<span class="badge b-approved">التسجيل مفتوح</span>' : '<span class="badge b-locked">التسجيل مغلق</span>') +
       '<button class="btn ghost" id="j-toggle">' + (sec.join_open ? 'إيقاف التسجيل' : 'فتح التسجيل') + '</button><button class="btn ghost" id="j-regen">تغيير الرمز</button></div></div>' +
@@ -719,7 +725,7 @@ async function sectionPage(id, tab) {
     }
     h += '<h2>طلاب الشعبة (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الشعبة حتى</th>' : '') + '<th></th></tr>';
     h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
-      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الشعبة</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
+      (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (firstT && noCase.includes(m.student_id) ? '<button class="btn" data-assign1="' + m.student_id + '">إسناد القضية الأولى</button>' : '') + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الشعبة</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
     h += '</table></div>';
     $app.innerHTML = h;
     document.getElementById('map-toggle').onclick = async () => { try { await q(sb.from('sections').update({ show_map: !sec.show_map }).eq('id', id)); sectionPage(id, 'students'); } catch (e) { fail(e); } };
@@ -739,6 +745,15 @@ async function sectionPage(id, tab) {
       } catch (e) { fail(e); }
     });
     $app.querySelectorAll('[data-reset-no]').forEach(b => b.onclick = async () => { try { await q(sb.rpc('decide_reset', { p_request: b.dataset.resetNo, p_sent: false })); sectionPage(id, 'students'); } catch (e) { fail(e); } });
+    const give1 = async sids => { const start = new Date(); for (const sid of sids) await assignCase(id, sid, firstT, firstT.content?.role || 'claimant_counsel', 1, start, 10); };
+    const da = document.getElementById('dist-all');
+    if (da) da.onclick = async () => {
+      if (!await ask(`<h3>توزيع القضية الأولى</h3><p>تُسند «${esc(firstT.content?.title || firstT.title || '')}» إلى ${noCase.length} من الطلاب: ${esc(noCase.map(name).join('، '))}.</p>`, 'إسناد')) return;
+      try { da.disabled = true; await give1(noCase); toast('وُزّعت القضية الأولى.'); sectionPage(id, 'students'); } catch (e) { da.disabled = false; fail(e); }
+    };
+    $app.querySelectorAll('[data-assign1]').forEach(b => b.onclick = async () => {
+      try { b.disabled = true; await give1([b.dataset.assign1]); toast('أُسندت القضية الأولى.'); sectionPage(id, 'students'); } catch (e) { b.disabled = false; fail(e); }
+    });
     $app.querySelectorAll('[data-openall]').forEach(b => b.onclick = async () => {
       if (!await ask(`<h3>فتح كل القضايا: ${esc(name(b.dataset.openall))}</h3><p>تُفتح له القضايا المكتملة (${openPlan.length} من ${PLAN.length}) بكل مراحلها، دون مواعيد نهائية.</p><p style="color:var(--bad)">المراحل اللاحقة تكشف أجوبة ما قبلها، فلا تفتحها لطالب متدرب إلا لحاجة.</p>`, 'فتح')) return;
       try { await q(sb.rpc('open_all_cases', { p_section: id, p_student: b.dataset.openall, p_plan: openPlan })); toast('فُتحت القضايا.'); sectionPage(id, 'students'); } catch (e) { fail(e); }
@@ -766,7 +781,7 @@ async function sectionPage(id, tab) {
       return `<option value="${t.id}">${who.length ? '✓ ' : ''}${esc(t.title)}${t.bank === 'public' ? ' (البنك العام)' : ''}${who.length ? ' (أُسندت إلى: ' + esc(who.join('، ')) + ')' : ''}</option>`;
     };
     $app.innerHTML = head + `
-      <div class="card"><h2 style="margin-top:0">إسناد قضية</h2>
+      <div class="card"><h2 style="margin-top:0">توزيع القضايا</h2>
         <label>القضية</label><select id="as-t">${temps.map(tOpt).join('')}</select>
         <div id="as-hint" class="small muted"></div>
         <div class="grid">
