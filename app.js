@@ -641,6 +641,8 @@ async function sectionData(id) {
 async function sectionPage(id, tab) {
   const { sec, members, asg, stages } = await sectionData(id);
   const tabs = [['matrix', 'مصفوفة الشعبة'], ['queue', 'ما ينتظرني'], ['students', 'الطلاب والتسجيل'], ['assign', 'توزيع القضايا'], ['inquiries', 'الاستفسارات'], ['claude', 'مراجعة Claude']];
+  const claudeOk = ME.role === 'supervisor' || (await getSetting('show_claude_review')) === true;
+  if (!claudeOk) { const ci = tabs.findIndex(t => t[0] === 'claude'); if (ci >= 0) tabs.splice(ci, 1); if (tab === 'claude') tab = 'matrix'; }
   const head = `<p class="small"><a href="#/">← الشعب الدراسية</a></p><h1 class="case-h1">${esc(sec.title)}</h1>
     <p class="muted small">${esc([sec.course_code, sec.term].filter(Boolean).join(' · '))} · من ${dual(sec.starts_on)} إلى ${dual(sec.ends_on)}</p>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#/section/${id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>`;
@@ -1269,6 +1271,7 @@ async function adminPage() {
   const today = new Date().toISOString().slice(0, 10);
   const showStaff = (await getSetting('show_staff_login')) !== false;
   const showJoin = (await getSetting('show_join_other')) === true;
+  const showClaude = (await getSetting('show_claude_review')) === true;
   $app.innerHTML = `<h1>لوحة المشرف</h1>
     <div class="kpi"><div class="card"><span class="muted small">أساتذة المقرر</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
       <div class="card"><span class="muted small">الشعب القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
@@ -1277,6 +1280,8 @@ async function adminPage() {
       <div class="row">${showStaff ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="staff-toggle">${showStaff ? 'إخفاء الرابط' : 'إظهار الرابط'}</button></div></div></div>
     <div class="card"><div class="spread"><div><strong>خيار «الانضمام إلى شعبة أخرى برمز الشعبة» في صفحة الطالب</strong><div class="small muted">يحتاجه الطالب إذا سُجّل في أكثر من شعبة.</div></div>
       <div class="row">${showJoin ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="join-toggle">${showJoin ? 'إخفاء الخيار' : 'إظهار الخيار'}</button></div></div></div>
+    <div class="card"><div class="spread"><div><strong>تبويب «مراجعة Claude» عند أساتذة المقررات</strong><div class="small muted">يظهر للمشرف دائماً، ولأساتذة المقررات إذا أظهرته هنا.</div></div>
+      <div class="row">${showClaude ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="claude-toggle">${showClaude ? 'إخفاء التبويب' : 'إظهار التبويب'}</button></div></div></div>
     <h2>أساتذة المقرر</h2>
     <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>
       ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td></tr>`).join('')}
@@ -1289,6 +1294,7 @@ async function adminPage() {
       ${secs.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.profiles?.full_name || s.profiles?.email || '')}</td><td class="small">${dual(s.starts_on)} — ${dual(s.ends_on)}</td>
         <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
         <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>`;
+  document.getElementById('claude-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_claude_review', value: !showClaude, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('join-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_join_other', value: !showJoin, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('staff-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_staff_login', value: !showStaff, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('i-send').onclick = async () => {
