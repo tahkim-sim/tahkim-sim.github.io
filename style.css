@@ -269,3 +269,5 @@ h1{color:var(--accent-dark)}
 .stg-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid #eee7d8}
 .btn.ghost.bad-ghost{color:var(--bad);border-color:#e9a3a3}
 .btn.ghost.bad-ghost:hover{background:var(--bad-soft)}
+.seen-old{color:var(--bad);font-weight:600}
+.seen{white-space:nowrap}
