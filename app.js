@@ -1398,9 +1398,9 @@ async function adminPage() {
     <div class="card" style="padding:0;overflow:auto"><table><tr><th>الاسم</th><th>آخر ظهور</th><th>أيام النشاط</th><th>تسليمات بانتظار التقييم</th><th>متوسط مدة التقييم</th><th>استفسارات بلا رد</th></tr>
       ${staff.map(perfRow).join('')}</table></div>
     <h2>أساتذة المقرر</h2>
-    <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>
-      ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td></tr>`).join('')}
-      ${invites.filter(i => !i.claimed_at).map(i => `<tr><td>${esc(i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td><td><span class="badge b-submitted">دُعي ولم يدخل بعد</span></td></tr>`).join('')}</table></div>
+    <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th></th></tr>
+      ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td><td>${s.id === ME.id ? '<span class="small muted">حسابك</span>' : `<button class="btn ghost bad-ghost" data-rmstaff="${s.id}">إزالة</button>`}</td></tr>`).join('')}
+      ${invites.filter(i => !i.claimed_at).map(i => `<tr><td>${esc(i.full_name || '')}</td><td dir="ltr">${esc(i.email)}</td><td><span class="badge b-submitted">دُعي ولم يدخل بعد</span></td><td><button class="btn ghost bad-ghost" data-rminvite="${esc(i.email)}">حذف الدعوة</button></td></tr>`).join('')}</table></div>
     <div class="card"><h3 style="margin-top:0">دعوة أستاذ مقرر</h3><div class="grid"><div><label>الاسم</label><input id="i-name"></div><div><label>البريد</label><input id="i-email" type="email" dir="ltr"></div>
       <div><label>الدور</label><select id="i-role"><option value="instructor">أستاذ المقرر</option><option value="supervisor">مشرف</option></select></div></div>
       <div class="row" style="margin-top:10px"><button class="btn" id="i-send">إرسال الدعوة</button></div></div>
@@ -1409,6 +1409,15 @@ async function adminPage() {
       ${secs.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.profiles?.full_name || s.profiles?.email || '')}</td><td class="small">${dual(s.starts_on)} — ${dual(s.ends_on)}</td>
         <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
         <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>`;
+  $app.querySelectorAll('[data-rmstaff]').forEach(b => b.onclick = async () => {
+    const s = staff.find(x => x.id === b.dataset.rmstaff);
+    if (!await ask(`<h3>إزالة ${esc(s.full_name || s.email)}</h3><p>تُسحب منه صلاحية التدريس فلا يرى الشعب ولا يقيّم، ويبقى ما كتبه من تقييمات وقضايا محفوظاً. وإن كان يتولى شعبة فأسندها إلى أستاذ آخر أولاً من «تعديل بيانات الشعبة».</p>`, 'إزالة', true)) return;
+    try { await q(sb.rpc('remove_staff', { p_id: s.id })); toast('أُزيل.'); adminPage(); } catch (e) { fail(e); }
+  });
+  $app.querySelectorAll('[data-rminvite]').forEach(b => b.onclick = async () => {
+    if (!await ask(`<h3>حذف الدعوة</h3><p>تُحذف دعوة <span dir="ltr">${esc(b.dataset.rminvite)}</span>، فلا يستطيع الدخول بها.</p>`, 'حذف', true)) return;
+    try { await q(sb.from('staff_invites').delete().eq('email', b.dataset.rminvite)); toast('حُذفت الدعوة.'); adminPage(); } catch (e) { fail(e); }
+  });
   document.getElementById('act-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_student_activity', value: !showAct, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('claude-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_claude_review', value: !showClaude, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('join-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_join_other', value: !showJoin, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
