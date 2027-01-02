@@ -69,8 +69,9 @@ function arCount(n, one, two, few, many) { return n === 1 ? one : n === 2 ? two 
 // آخر ظهور بعبارة قصيرة
 function agoText(ts) {
   if (!ts) return 'لم يدخل بعد';
-  const h = Math.floor((Date.now() - new Date(ts)) / 36e5);
-  if (h < 1) return 'قبل أقل من ساعة';
+  const mi = Math.floor((Date.now() - new Date(ts)) / 6e4), h = Math.floor(mi / 60);
+  if (mi < 1) return 'الآن';
+  if (h < 1) return 'قبل ' + (mi === 1 ? 'دقيقة' : mi === 2 ? 'دقيقتين' : mi <= 10 ? mi + ' دقائق' : mi + ' دقيقة');
   if (h < 24) return 'قبل ' + (h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : h <= 10 ? h + ' ساعات' : h + ' ساعة');
   const d = Math.floor(h / 24);
   return d === 1 ? 'أمس' : 'قبل ' + (d === 2 ? 'يومين' : d <= 10 ? d + ' أيام' : d + ' يوماً');
@@ -481,7 +482,17 @@ async function studentCase(id) {
   const subs = sids.length ? await q(sb.from('submissions').select('id,stage_id,version,body,is_late,submitted_at').in('stage_id', sids).order('version')) : [];
   const revs = subs.length ? await q(sb.from('reviews').select('submission_id,decision,feedback,criteria_marks,released_at').in('submission_id', subs.map(s => s.id)).eq('released', true)) : [];
   const drafts = sids.length ? await q(sb.from('drafts').select('stage_id,body,updated_at').in('stage_id', sids)) : [];
-  const inq = await q(sb.from('inquiries').select('*').eq('assignment_id', id).order('created_at', { ascending: false }));
+  // الاستفسارات: عن أي مرحلة مرّ بها الطالب في هذه القضية أو في قضاياه السابقة، أو استفسار عام
+  const myAsg = await q(sb.from('case_assignments').select('id,title,sequence').eq('section_id', a.section_id).eq('student_id', ME.id).order('sequence'));
+  const prevAsg = myAsg.filter(x => x.id !== id && x.sequence < a.sequence).sort((x, y) => y.sequence - x.sequence);
+  const prevStages = prevAsg.length ? await q(sb.from('stages').select('assignment_id,stage_no,title').in('assignment_id', prevAsg.map(x => x.id)).order('stage_no')) : [];
+  const inq = await q(sb.from('inquiries').select('*').eq('section_id', a.section_id).eq('student_id', ME.id).order('created_at', { ascending: false }));
+  const asgTitle = aid => { const x = myAsg.find(m => m.id === aid); return x ? `القضية ${x.sequence}` : ''; };
+  const iqLabel = i => [i.assignment_id && i.assignment_id !== id ? asgTitle(i.assignment_id) : '', i.stage_no ? 'المرحلة ' + i.stage_no : 'استفسار عام'].filter(Boolean).join(' · ');
+  const stOpt = (aid, s) => `<option value="${aid}|${s.stage_no}">المرحلة ${s.stage_no}${s.title ? ': ' + esc(s.title) : ''}</option>`;
+  const iqOptions = `<option value="">استفسار عام</option>` +
+    (stages.length ? `<optgroup label="القضية ${a.sequence} (الحالية)">${stages.map(s => stOpt(id, s)).join('')}</optgroup>` : '') +
+    prevAsg.map(x => { const st = prevStages.filter(s => s.assignment_id === x.id); return st.length ? `<optgroup label="القضية ${x.sequence}: ${esc(x.title)}">${st.map(s => stOpt(x.id, s)).join('')}</optgroup>` : ''; }).join('');
   const sc = a.student_content || {};
 
   const docs = (list) => (list || []).map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join('');
@@ -547,10 +558,10 @@ async function studentCase(id) {
     <section data-pane="stages" class="hidden">${stageHtml}${locked > 0 ? `<p class="stg-rest">تبقّى ${locked.toLocaleString('ar-EG')} من المراحل، تُفتح بعد اجتياز ما قبلها.</p>` : ''}</section>
     <section data-pane="ask" class="hidden">
       <div class="card"><h3 style="margin-top:0">استفسار جديد لأستاذ المقرر</h3>
-        <label>المرحلة (اختياري)</label><select id="iq-stage"><option value="">عام</option>${stages.map(s => `<option value="${s.stage_no}">المرحلة ${s.stage_no}</option>`).join('')}</select>
+        <label>موضوع الاستفسار</label><select id="iq-stage">${iqOptions}</select>
         <label>نص الاستفسار</label><textarea id="iq-text"></textarea>
         <div class="row" style="margin-top:10px"><button class="btn" id="iq-send">إرسال</button></div></div>
-      ${inq.map(i => `<div class="card"><div class="small muted">${dual(i.created_at, true)}${i.stage_no ? ' · المرحلة ' + i.stage_no : ''}</div><div style="white-space:pre-wrap">${esc(i.question)}</div>
+      ${inq.map(i => `<div class="card"><div class="small muted">${dual(i.created_at, true)} · ${iqLabel(i)}</div><div style="white-space:pre-wrap">${esc(i.question)}</div>
         ${i.answer ? `<div class="feedback"><strong>جواب أستاذ المقرر</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : '<div class="small muted">لم يُردّ بعد.</div>'}</div>`).join('')}
     </section>`;
 
@@ -616,9 +627,9 @@ async function studentCase(id) {
   if (iq) iq.onclick = async () => {
     const text = document.getElementById('iq-text').value.trim();
     if (!text) return;
-    const sn = document.getElementById('iq-stage').value;
+    const [aid, sn] = (document.getElementById('iq-stage').value || '').split('|');
     try {
-      await q(sb.from('inquiries').insert({ section_id: a.section_id, student_id: ME.id, assignment_id: id, stage_no: sn ? Number(sn) : null, question: text }));
+      await q(sb.from('inquiries').insert({ section_id: a.section_id, student_id: ME.id, assignment_id: aid || id, stage_no: sn ? Number(sn) : null, question: text }));
       toast('أُرسل الاستفسار.'); studentCase(id);
     } catch (e) { fail(e); }
   };
@@ -914,7 +925,7 @@ async function sectionPage(id, tab) {
 
   if (tab === 'inquiries') {
     const inq = await q(sb.from('inquiries').select('*').eq('section_id', id).order('created_at', { ascending: false }));
-    $app.innerHTML = head + inq.map(i => `<div class="card"><div class="spread"><strong>${esc(name(i.student_id))}</strong><span class="small muted">${dual(i.created_at, true)}${i.stage_no ? ' · المرحلة ' + i.stage_no : ''}</span></div>
+    $app.innerHTML = head + inq.map(i => `<div class="card"><div class="spread"><strong>${esc(name(i.student_id))}</strong><span class="small muted">${dual(i.created_at, true)} · ${(() => { const x = asg.find(x => x.id === i.assignment_id); return [x ? 'القضية ' + x.sequence : '', i.stage_no ? 'المرحلة ' + i.stage_no : 'استفسار عام'].filter(Boolean).join(' · '); })()}</span></div>
       <div style="white-space:pre-wrap">${esc(i.question)}</div>
       ${i.answer ? `<div class="feedback"><strong>ردّك</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : `<label>الرد</label><textarea data-ans="${i.id}"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-reply="${i.id}">إرسال الرد</button></div>`}</div>`).join('') || head + '<div class="card muted">لا استفسارات.</div>';
     $app.querySelectorAll('[data-reply]').forEach(b => b.onclick = async () => {
