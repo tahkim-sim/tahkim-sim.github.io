@@ -146,7 +146,7 @@ function renderLogin(msg) {
     '<div class="row" style="margin-top:14px"><button class="btn" id="login">دخول</button><button class="btn ghost" id="go-reg">تسجيل جديد</button></div>' +
     '<p class="small" style="margin-top:14px"><a href="javascript:void 0" id="forgot">نسيت كلمة المرور؟</a></p>' +
     '<p class="small muted" id="msg"></p>' +
-    '<p class="small hidden" id="staff-wrap" style="margin-top:18px;border-top:1px solid var(--line);padding-top:10px"><a href="#/staff" class="muted">دخول أساتذة المقرر لأول مرة</a></p>' +
+    '<p class="small hidden" id="staff-wrap" style="margin-top:18px;border-top:1px solid var(--line);padding-top:10px"><a href="#/staff" class="muted">دخول أساتذة المقرر</a></p>' +
     '</div>';
   const $msg = document.getElementById('msg');
   $msg.textContent = msg || '';
@@ -1374,7 +1374,7 @@ async function adminPage() {
     <div class="kpi"><div class="card"><span class="muted small">أساتذة المقرر</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
       <div class="card"><span class="muted small">الشعب القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
       <div class="card"><span class="muted small">الطلاب</span><b>${students.length}</b></div></div>
-    <div class="card"><div class="spread"><div><strong>رابط «دخول أساتذة المقرر لأول مرة» في صفحة الدخول</strong><div class="small muted">يحتاجه أستاذ المقرر المدعو ليختار كلمة مروره أول مرة، ويمكن إخفاؤه بعد دخول الجميع.</div></div>
+    <div class="card"><div class="spread"><div><strong>رابط «دخول أساتذة المقرر» في صفحة الدخول</strong><div class="small muted">يحتاجه أستاذ المقرر المدعو ليختار كلمة مروره أول مرة، ويمكن إخفاؤه بعد دخول الجميع.</div></div>
       <div class="row">${showStaff ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="staff-toggle">${showStaff ? 'إخفاء الرابط' : 'إظهار الرابط'}</button></div></div></div>
     <div class="card"><div class="spread"><div><strong>خيار «الانضمام إلى شعبة أخرى برمز الشعبة» في صفحة الطالب</strong><div class="small muted">يحتاجه الطالب إذا سُجّل في أكثر من شعبة.</div></div>
       <div class="row">${showJoin ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="join-toggle">${showJoin ? 'إخفاء الخيار' : 'إظهار الخيار'}</button></div></div></div>
