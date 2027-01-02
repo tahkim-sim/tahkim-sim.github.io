@@ -23,6 +23,8 @@ const PLAN = [
   { seq: 6, role: 'tribunal_chair', st: std(7, 8), days: 5, weeks: '9–10' },
   { seq: 7, role: 'court', st: std(9), days: 5, weeks: '11–12' }
 ];
+// رقم المرحلة المعروض: ترتيبها بين مراحل قضيتها (١، ٢، ٣...) والرقم المخزّن يبقى كما هو
+const stPos = (s, all) => (all || []).filter(x => x.assignment_id === s.assignment_id && x.stage_no <= s.stage_no).length || s.stage_no;
 const weeksText = p => (p.weeks.includes('–') ? 'الأسبوعان ' : 'الأسبوع ') + p.weeks;
 const stagesText = p => p.st.length === 1 ? 'مرحلة واحدة' : p.st.length === 2 ? 'مرحلتان' : `${p.st.length} مراحل`;
 const planOf = sq => PLAN.find(p => p.seq === sq);
@@ -430,7 +432,7 @@ async function studentHome() {
   const lr = reviews[0], ls = lr && stages.find(s => s.id === lr.submissions?.stage_id), la = ls && asg.find(x => x.id === ls.assignment_id);
   const fb = lr && (lr.feedback || '').trim();
   top += `<div class="card"><span class="muted small">آخر تقييم من أستاذ المقرر</span>${lr ? `
-    ${la ? `<div class="small" style="font-weight:600">القضية ${la.sequence} · المرحلة ${ls.stage_no}${ls.title ? ': ' + esc(ls.title) : ''}</div>` : ''}
+    ${la ? `<div class="small" style="font-weight:600">القضية ${la.sequence} · المرحلة ${stPos(ls, stages)}${ls.title ? ': ' + esc(ls.title) : ''}</div>` : ''}
     <div style="margin:4px 0">${badge(lr.decision === 'returned' ? 'returned' : 'approved', { approved: DECISION_LABEL[lr.decision], returned: DECISION_LABEL.returned })}</div>
     ${fb ? `<div class="small muted">«${esc(fb.length > 110 ? fb.slice(0, 110) + '…' : fb)}»</div>` : ''}
     ${la ? `<a class="small" href="#/case/${la.id}">عرض التقييم كاملاً ←</a>` : ''}` : '<div class="muted">لا توجد بعد</div>'}</div>`;
@@ -443,7 +445,7 @@ async function studentHome() {
       <div class="spread"><strong>${esc(a.title)}</strong>${cur ? badge(cur.status) : ''}</div>
       <div class="muted small">دورك: ${esc(ROLE_LABEL[a.role])} · ${esc(a.sections?.title || '')}</div>
       ${a.final_score != null && a.score_visible !== false ? `<div><strong>درجة القضية: ${gradeText(a)}</strong></div>` : ''}
-      ${cur ? `<div class="small">المرحلة الحالية: ${esc(cur.title || 'المرحلة ' + cur.stage_no)}${cur.due_at ? ' · الموعد: ' + dual(cur.due_at) : ''}</div>` : ''}
+      ${cur ? `<div class="small">المرحلة الحالية: ${esc(cur.title || 'المرحلة ' + stPos(cur, stages))}${cur.due_at ? ' · الموعد: ' + dual(cur.due_at) : ''}</div>` : ''}
       ${countdown(cur, true)}
     </a>`;
   }).join('');
@@ -488,8 +490,8 @@ async function studentCase(id) {
   const prevStages = prevAsg.length ? await q(sb.from('stages').select('assignment_id,stage_no,title').in('assignment_id', prevAsg.map(x => x.id)).order('stage_no')) : [];
   const inq = await q(sb.from('inquiries').select('*').eq('section_id', a.section_id).eq('student_id', ME.id).order('created_at', { ascending: false }));
   const asgTitle = aid => { const x = myAsg.find(m => m.id === aid); return x ? `القضية ${x.sequence}` : ''; };
-  const iqLabel = i => [i.assignment_id && i.assignment_id !== id ? asgTitle(i.assignment_id) : '', i.stage_no ? 'المرحلة ' + i.stage_no : 'استفسار عام'].filter(Boolean).join(' · ');
-  const stOpt = (aid, s) => `<option value="${aid}|${s.stage_no}">المرحلة ${s.stage_no}${s.title ? ': ' + esc(s.title) : ''}</option>`;
+  const iqLabel = i => [i.assignment_id && i.assignment_id !== id ? asgTitle(i.assignment_id) : '', i.stage_no ? 'المرحلة ' + stPos({ assignment_id: i.assignment_id, stage_no: i.stage_no }, stages.concat(prevStages)) : 'استفسار عام'].filter(Boolean).join(' · ');
+  const stOpt = (aid, s) => `<option value="${aid}|${s.stage_no}">المرحلة ${stPos({ assignment_id: aid, stage_no: s.stage_no }, stages.concat(prevStages))}${s.title ? ': ' + esc(s.title) : ''}</option>`;
   const iqOptions = `<option value="">استفسار عام</option>` +
     (stages.length ? `<optgroup label="القضية ${a.sequence} (الحالية)">${stages.map(s => stOpt(id, s)).join('')}</optgroup>` : '') +
     prevAsg.map(x => { const st = prevStages.filter(s => s.assignment_id === x.id); return st.length ? `<optgroup label="القضية ${x.sequence}: ${esc(x.title)}">${st.map(s => stOpt(x.id, s)).join('')}</optgroup>` : ''; }).join('');
@@ -510,7 +512,7 @@ async function studentCase(id) {
     const d = drafts.find(x => x.stage_id === s.id);
     const late = s.due_at && new Date() > new Date(s.due_at);
     const done = ['approved', 'approved_with_notes', 'failed'].includes(s.status);
-    const num = Number(s.stage_no).toLocaleString('ar-EG');
+    const num = stPos(s, stages).toLocaleString('ar-EG');
     const sec = (label, body) => body ? `<div class="sec"><div class="sec-lb">${label}</div><div class="sec-bd">${body}</div></div>` : '';
     const docsList = (s.documents || []).length ? docs(s.documents) : '';
     const body = `
@@ -707,7 +709,7 @@ async function sectionPage(id, tab) {
         const st = stages.filter(s => s.assignment_id === a.id);
         const dots = st.map(s => {
           const late = s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at);
-          return `<span class="dot d-${s.status}${s.resubmits ? ' rs' : ''}" title="المرحلة ${s.stage_no}: ${esc(STAFF_STATUS_LABEL[s.status])}${s.resubmits ? ` · أُعيدت ${s.resubmits}` : ''}${late ? ' (متأخر)' : ''}" style="${late ? 'outline:2px solid var(--bad)' : ''}"></span>`;
+          return `<span class="dot d-${s.status}${s.resubmits ? ' rs' : ''}" title="المرحلة ${stPos(s, st)}: ${esc(STAFF_STATUS_LABEL[s.status])}${s.resubmits ? ` · أُعيدت ${s.resubmits}` : ''}${late ? ' (متأخر)' : ''}" style="${late ? 'outline:2px solid var(--bad)' : ''}"></span>`;
         }).join('');
         const done = st.length && st.every(s => DONE.includes(s.status));
         const late = st.some(s => s.due_at && ['open', 'returned'].includes(s.status) && new Date() > new Date(s.due_at));
@@ -753,7 +755,7 @@ async function sectionPage(id, tab) {
       ${ungraded.length ? `<div class="card"><strong>قضايا انتهت مراحلها وتنتظر درجتها</strong>${ungraded.map(a => `<div><a href="#/assignment/${a.id}">${esc(name(a.student_id))}: ${esc(a.title)}</a></div>`).join('')}</div>` : ''}
       ${inq.length ? `<div class="card"><a href="#/section/${id}/inquiries">${inq.length} استفسار بانتظار ردّك</a></div>` : ''}
       <div class="card" style="padding:0"><table><tr><th>الطالب</th><th>القضية</th><th>المرحلة</th><th>سُلّمت</th><th></th></tr>
-      ${list.map(({ s, sub, a }) => `<tr><td>${esc(name(a.student_id))}</td><td>${esc(a.title)}</td><td>${s.stage_no}: ${esc(s.title)}${sub?.version > 1 ? ` (نسخة ${sub.version})` : ''} ${s.resubmits ? '<span class="badge b-resub">نسخة معدّلة بعد الإعادة</span>' : ''}</td>
+      ${list.map(({ s, sub, a }) => `<tr><td>${esc(name(a.student_id))}</td><td>${esc(a.title)}</td><td>${stPos(s, stages)}: ${esc(s.title)}${sub?.version > 1 ? ` (نسخة ${sub.version})` : ''} ${s.resubmits ? '<span class="badge b-resub">نسخة معدّلة بعد الإعادة</span>' : ''}</td>
         <td>${dual(sub?.submitted_at, true)} ${sub?.is_late ? '<span class="badge b-late">متأخر</span>' : ''}</td><td><a href="#/assignment/${a.id}">مراجعة</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا تسليمات بانتظار المراجعة.</td></tr>'}</table></div>`;
     return;
   }
@@ -925,7 +927,7 @@ async function sectionPage(id, tab) {
 
   if (tab === 'inquiries') {
     const inq = await q(sb.from('inquiries').select('*').eq('section_id', id).order('created_at', { ascending: false }));
-    $app.innerHTML = head + inq.map(i => `<div class="card"><div class="spread"><strong>${esc(name(i.student_id))}</strong><span class="small muted">${dual(i.created_at, true)} · ${(() => { const x = asg.find(x => x.id === i.assignment_id); return [x ? 'القضية ' + x.sequence : '', i.stage_no ? 'المرحلة ' + i.stage_no : 'استفسار عام'].filter(Boolean).join(' · '); })()}</span></div>
+    $app.innerHTML = head + inq.map(i => `<div class="card"><div class="spread"><strong>${esc(name(i.student_id))}</strong><span class="small muted">${dual(i.created_at, true)} · ${(() => { const x = asg.find(x => x.id === i.assignment_id); return [x ? 'القضية ' + x.sequence : '', i.stage_no ? 'المرحلة ' + stPos({ assignment_id: i.assignment_id, stage_no: i.stage_no }, stages) : 'استفسار عام'].filter(Boolean).join(' · '); })()}</span></div>
       <div style="white-space:pre-wrap">${esc(i.question)}</div>
       ${i.answer ? `<div class="feedback"><strong>ردّك</strong><div style="white-space:pre-wrap">${esc(i.answer)}</div></div>` : `<label>الرد</label><textarea data-ans="${i.id}"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-reply="${i.id}">إرسال الرد</button></div>`}</div>`).join('') || head + '<div class="card muted">لا استفسارات.</div>';
     $app.querySelectorAll('[data-reply]').forEach(b => b.onclick = async () => {
@@ -956,7 +958,7 @@ async function sectionPage(id, tab) {
           const sub = subs.filter(x => x.stage_id === s.id).sort((a, b) => b.version - a.version)[0];
           const a = asg.find(a => a.id === s.assignment_id);
           const tmp = document.createElement('div'); tmp.innerHTML = clean(sub.body);
-          return { submission_id: sub.id, student: name(a.student_id), case: a.title, role: ROLE_LABEL[a.role], stage_no: s.stage_no, stage_title: s.title,
+          return { submission_id: sub.id, student: name(a.student_id), case: a.title, role: ROLE_LABEL[a.role], stage_no: stPos(s, stages), stage_title: s.title,
             task: s.task, criteria: s.criteria, version: sub.version, is_late: sub.is_late, paste_ratio: metrics.find(m => m.submission_id === sub.id)?.paste_ratio, active_minutes: Math.round((metrics.find(m => m.submission_id === sub.id)?.active_seconds || 0) / 60),
             answer_text: tmp.innerText, case_keys: keys.find(k => k.assignment_id === s.assignment_id)?.content };
         });
@@ -1039,7 +1041,7 @@ async function casePage(secId, seqStr, tid, editing = false, work = null) {
       ${given.length ? `<p class="small">أُسندت إلى: ${given.map(a => `<a href="#/assignment/${a.id}">${who(a)}</a>`).join('، ')}. لكل طالب نسخة مستقلة، فالتعديل هنا يسري على من تُسند إليه لاحقاً، أما نسخة من أُسندت إليه فتُعدّل من صفحته.</p>` : '<p class="small muted">لم تُسند بعد إلى أي طالب في هذه الشعبة، ولا يراها الطلاب.</p>'}
       <div style="margin-top:10px">${bar}</div></div>
     <div class="card"><h2 style="margin-top:0">الوقائع ${see}</h2>${html('student_content.facts_html')}<h2>المستندات ${see}</h2>${docs('student_content.documents')}</div>
-    ${(c.stages || []).map((s, i) => `<div class="card"><h2 style="margin-top:0">المرحلة ${esc(s.no || i + 1)}: ${esc(s.title)}</h2>
+    ${(c.stages || []).map((s, i) => `<div class="card"><h2 style="margin-top:0">المرحلة ${i + 1}: ${esc(s.title)}</h2>
       ${editing ? `<div class="grid">${text(`stages.${i}.title`, 'عنوان المرحلة')}<div><label>مدة المرحلة بالأيام</label><input type="number" min="1" data-p="stages.${i}.days" data-t="num" value="${esc(s.days || 4)}"></div></div>` : `<p class="small muted">المدة: ${esc(s.days || 4)} أيام</p>`}
       <h3>المطلوب من الطالب ${see}</h3>${html(`stages.${i}.task`)}
       <h3>معايير التقييم ${see}</h3>${lines(`stages.${i}.criteria`)}
@@ -1163,7 +1165,7 @@ async function staffAssignment(id) {
     const m = last && metrics.find(m => m.submission_id === last.id);
     const draft = last && revs.filter(r => r.submission_id === last.id && !r.released).pop();
     const done = last && revs.find(r => r.submission_id === last.id && r.released);
-    const num = Number(s.stage_no).toLocaleString('ar-EG');
+    const num = stPos(s, stages).toLocaleString('ar-EG');
     const sec = (label, body) => body ? `<div class="sec"><div class="sec-lb">${label}</div><div class="sec-bd">${body}</div></div>` : '';
     const isDone = DONE.includes(s.status) && !(last && !done);
     const state = `<span class="stg-state st-${esc(s.status)}">${esc(STAFF_STATUS_LABEL[s.status] || s.status)}</span>`;
@@ -1174,7 +1176,7 @@ async function staffAssignment(id) {
       ${sec('المعايير', (s.criteria || []).length ? `<ul class="crit">${s.criteria.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '')}
       ${sec('المستندات', (s.documents || []).map(d => `<details class="doc"><summary>${esc(d.title)}</summary>${clean(d.body_html)}</details>`).join(''))}
       ${((k.stage_criteria || {})[s.stage_no] || []).length ? `<div class="staff-only"><span class="so-chip">يظهر لك فقط</span><strong>معايير أستاذ المقرر التفصيلية</strong><ul>${k.stage_criteria[s.stage_no].map(c => `<li>${esc(c)}</li>`).join('')}</ul>${(k.traps || []).filter(t => String(t.stage) === String(s.stage_no)).length ? `<strong>المسائل الدقيقة في هذه المرحلة</strong><ul>${k.traps.filter(t => String(t.stage) === String(s.stage_no)).map(t => `<li>${esc(t.trap)}: ${esc(t.answer)} (${esc(t.basis)})</li>`).join('')}</ul>` : ''}</div>` : ''}
-      ${['open', 'returned', 'submitted'].includes(s.status) ? `<div class="stg-actions"><button class="btn ghost bad-ghost" data-fail="${s.id}" data-no="${s.stage_no}">لم يجتز وإغلاق المرحلة</button><span class="small muted">ولو لم يسلّم، كأن يتأخر عن الموعد</span></div>` : ''}
+      ${['open', 'returned', 'submitted'].includes(s.status) ? `<div class="stg-actions"><button class="btn ghost bad-ghost" data-fail="${s.id}" data-no="${stPos(s, stages)}">لم يجتز وإغلاق المرحلة</button><span class="small muted">ولو لم يسلّم، كأن يتأخر عن الموعد</span></div>` : ''}
       ${s.status === 'failed' ? `<div class="sec"><div class="sec-lb">القرار</div><div class="sec-bd"><strong style="color:var(--bad)">لم يجتز</strong>${s.close_note ? ` · ${esc(s.close_note)}` : ''}<div style="margin-top:6px"><button class="btn ghost" data-reopen="${s.id}">التراجع وإعادة فتح المرحلة</button></div></div></div>` : ''}
       <details class="stg-set"><summary>إعدادات المرحلة: الموعد والحالة والمهمة والمعايير والأحداث الطارئة</summary>
       <div class="grid">
