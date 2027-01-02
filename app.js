@@ -66,6 +66,24 @@ function lateBy(due, at) {
 function dueFrom(from, days) { const d = new Date(from); d.setDate(d.getDate() + Number(days || 4)); d.setHours(23, 59, 0, 0); return d; }
 // العدّاد التنازلي للمراحل
 function arCount(n, one, two, few, many) { return n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`; }
+// آخر ظهور بعبارة قصيرة
+function agoText(ts) {
+  if (!ts) return 'لم يدخل بعد';
+  const h = Math.floor((Date.now() - new Date(ts)) / 36e5);
+  if (h < 1) return 'قبل أقل من ساعة';
+  if (h < 24) return 'قبل ' + (h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : h <= 10 ? h + ' ساعات' : h + ' ساعة');
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'أمس' : 'قبل ' + (d === 2 ? 'يومين' : d <= 10 ? d + ' أيام' : d + ' يوماً');
+}
+const agoDays = ts => ts ? (Date.now() - new Date(ts)) / 864e5 : Infinity;
+const seenHtml = ts => `<span class="seen ${agoDays(ts) > 7 ? 'seen-old' : 'muted'}">${agoText(ts)}</span>`;
+async function activityOf(secId) {
+  try { const r = await q(sb.rpc('section_activity', { p_section: secId })); return r && r.length ? Object.fromEntries(r.map(x => [x.student_id, x])) : null; } catch (e) { return null; }
+}
+// تسجيل الظهور: مرة كل خمس دقائق على الأكثر
+let LAST_TOUCH = 0;
+function touchSeen() { if (!ME || Date.now() - LAST_TOUCH < 3e5) return; LAST_TOUCH = Date.now(); sb.rpc('touch_seen').then(() => {}, () => {}); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') touchSeen(); });
 function fmtLeft(ms) {
   const m = Math.floor(ms / 6e4), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mi = m % 60;
   const D = n => arCount(n, 'يوم واحد', 'يومان', 'أيام', 'يوماً'), H = n => arCount(n, 'ساعة واحدة', 'ساعتان', 'ساعات', 'ساعة'), M = n => arCount(n, 'دقيقة واحدة', 'دقيقتان', 'دقائق', 'دقيقة');
@@ -368,6 +386,7 @@ function setupBell() {
 async function route() {
   if (!ME) return publicRoute();
   renderNav();
+  touchSeen();
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
   try {
     if (parts[0] === 'portal') return renderPortal();
@@ -668,6 +687,7 @@ async function sectionPage(id, tab) {
 
   if (tab === 'matrix' || tab === 'present') {
     const present = tab === 'present';
+    const act = present ? null : await activityOf(id);
     const seqs = [...new Set([...PLAN.map(p => p.seq), ...asg.map(a => a.sequence)])].sort((a, b) => a - b);
     const rows = members.map((m, i) => {
       const cells = seqs.map(sq => {
@@ -693,7 +713,7 @@ async function sectionPage(id, tab) {
         const inner = `${lab}<div title="${esc(a.title)}">${dots}</div>`;
         return `<td>${present ? inner : `<a href="#/assignment/${a.id}" style="text-decoration:none;color:inherit;display:block">${inner}</a>`}</td>`;
       }).join('');
-      const label = present && !sectionPage._names ? `طالب ${i + 1}` : esc(m.profiles?.full_name || m.profiles?.email);
+      const label = (present && !sectionPage._names ? `طالب ${i + 1}` : esc(m.profiles?.full_name || m.profiles?.email)) + (act ? `<div class="small">آخر ظهور: ${seenHtml(act[m.student_id]?.last_seen)}</div>` : '');
       return `<tr><td>${label}</td>${cells}</tr>`;
     }).join('');
     const legend = ['locked', 'open', 'submitted', 'approved', 'returned', 'failed'].map(s => `<span class="small"><span class="dot d-${s}"></span> ${STAFF_STATUS_LABEL[s]}</span>`).join(' &nbsp; ');
@@ -738,6 +758,7 @@ async function sectionPage(id, tab) {
     const anyAsg = await q(sb.from('case_assignments').select('student_id').eq('section_id', id));
     const noCase = members.filter(m => !anyAsg.some(a => a.student_id === m.student_id)).map(m => m.student_id);
     const firstT = allTemps.find(t => t.id === openPlan.find(p => p.seq === 1)?.template);
+    const act = await activityOf(id);
     let h = head;
     if (noCase.length) h += '<div class="card"><div class="spread"><div><strong>توزيع القضية الأولى</strong><div class="small muted">' + noCase.length + ' من الطلاب لم تُسند إليهم قضية بعد. تُسند إليهم القضية الأولى وتُفتح مرحلتها الأولى من اليوم، ثم تتوالى القضايا تلقائياً.</div></div>' +
       (firstT ? '<button class="btn" id="dist-all">إسناد القضية الأولى إلى ' + noCase.length + ' من الطلاب</button>' : '<span class="small" style="color:var(--bad)">لا توجد قضية أولى مكتملة في البنك.</span>') + '</div></div>';
@@ -759,8 +780,8 @@ async function sectionPage(id, tab) {
       h += resets.map(r => '<tr><td>' + esc(name(r.student_id)) + '</td><td class="small">' + dual(r.created_at, true) + '</td><td><div class="row"><button class="btn" data-reset-ok="' + r.id + '">إرسال رابط كلمة مرور جديدة</button><button class="btn ghost" data-reset-no="' + r.id + '">رفض</button></div></td></tr>').join('');
       h += '</table></div>';
     }
-    h += '<h2>طلاب الشعبة (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الشعبة حتى</th>' : '') + '<th></th></tr>';
-    h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' +
+    h += '<h2>طلاب الشعبة (' + members.length + ')</h2><div class="card" style="padding:0"><table><tr><th>الاسم</th><th>الرقم الجامعي</th><th>البريد</th>' + (act ? '<th>آخر ظهور</th><th title="عدد الأيام التي دخل فيها المنصة في آخر 14 يوماً">أيام النشاط (١٤ يوماً)</th>' : '') + (ME.role === 'supervisor' ? '<th>فتح الدخول بعد انتهاء الشعبة حتى</th>' : '') + '<th></th></tr>';
+    h += members.map(m => '<tr><td>' + esc(m.profiles && m.profiles.full_name) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.university_id) + '</td><td dir="ltr">' + esc(m.profiles && m.profiles.email) + '</td>' + (act ? '<td class="small">' + seenHtml(act[m.student_id] && act[m.student_id].last_seen) + '</td><td>' + ((act[m.student_id] && act[m.student_id].days14) || 0) + '</td>' : '') +
       (ME.role === 'supervisor' ? '<td><input type="date" data-reopen="' + m.student_id + '" value="' + esc(m.reopened_until || '') + '" style="max-width:170px"></td>' : '') + '<td><div class="row">' + (firstT && noCase.includes(m.student_id) ? '<button class="btn" data-assign1="' + m.student_id + '">إسناد القضية الأولى</button>' : '') + (m.open_all ? '<span class="badge b-open">كل القضايا مفتوحة</span><button class="btn ghost" data-closeall="' + m.student_id + '">إغلاق القضايا</button>' + (openPlan.some(p => !asg.some(a => a.student_id === m.student_id && a.sequence === p.seq)) ? '<button class="btn ghost" data-openall="' + m.student_id + '">إضافة القضايا الجديدة</button>' : '') : '<button class="btn ghost" data-openall="' + m.student_id + '">فتح كل القضايا</button>') + '<button class="btn ghost" data-remove="' + m.student_id + '">إزالة من الشعبة</button></div></td></tr>').join('') || '<tr><td colspan="4" class="muted">لا طلاب بعد.</td></tr>';
     h += '</table></div>';
     if (ME.role === 'supervisor') {
@@ -1339,6 +1360,16 @@ async function adminPage() {
   const showStaff = (await getSetting('show_staff_login')) !== false;
   const showJoin = (await getSetting('show_join_other')) === true;
   const showClaude = (await getSetting('show_claude_review')) === true;
+  const showAct = (await getSetting('show_student_activity')) === true;
+  let perf = [];
+  try { perf = await q(sb.rpc('staff_activity')) || []; } catch (e) { perf = []; }
+  const hrs = h => h == null ? '—' : h < 24 ? arCount(Math.max(1, Math.round(h)), 'ساعة', 'ساعتان', 'ساعات', 'ساعة') : arCount(Math.round(h / 24), 'يوم', 'يومان', 'أيام', 'يوماً');
+  const since = ts => ts ? hrs((Date.now() - new Date(ts)) / 36e5) : '';
+  const perfRow = s => { const p = perf.find(x => x.staff_id === s.id) || {}; const oldD = p.oldest_pending ? (Date.now() - new Date(p.oldest_pending)) / 864e5 : 0;
+    return `<tr><td>${esc(s.full_name || s.email)}</td><td class="small">${seenHtml(p.last_seen)}</td><td>${p.days14 || 0}</td>
+      <td>${p.pending ? `${p.pending} <span class="small ${oldD > 3 ? 'seen-old' : 'muted'}">أقدمها منذ ${since(p.oldest_pending)}</span>` : '<span class="muted">لا شيء</span>'}</td>
+      <td>${p.reviews60 ? `${hrs(Number(p.avg_review_hours))} <span class="small muted">(${p.reviews60} تقييماً)</span>` : '<span class="muted">—</span>'}</td>
+      <td>${p.open_inquiries ? `${p.open_inquiries} <span class="small muted">أقدمها منذ ${since(p.oldest_inquiry)}</span>` : '<span class="muted">لا شيء</span>'}</td></tr>`; };
   $app.innerHTML = `<h1>لوحة المشرف</h1>
     <div class="kpi"><div class="card"><span class="muted small">أساتذة المقرر</span><b>${staff.filter(s => s.role === 'instructor').length}</b></div>
       <div class="card"><span class="muted small">الشعب القائمة</span><b>${secs.filter(s => s.ends_on >= today).length}</b></div>
@@ -1349,6 +1380,12 @@ async function adminPage() {
       <div class="row">${showJoin ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="join-toggle">${showJoin ? 'إخفاء الخيار' : 'إظهار الخيار'}</button></div></div></div>
     <div class="card"><div class="spread"><div><strong>تبويب «مراجعة Claude» عند أساتذة المقررات</strong><div class="small muted">يظهر للمشرف دائماً، ولأساتذة المقررات إذا أظهرته هنا.</div></div>
       <div class="row">${showClaude ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="claude-toggle">${showClaude ? 'إخفاء التبويب' : 'إظهار التبويب'}</button></div></div></div>
+    <div class="card"><div class="spread"><div><strong>آخر ظهور الطلاب وأيام نشاطهم عند أساتذة المقررات</strong><div class="small muted">يظهر للمشرف دائماً في مصفوفة الشعبة وقائمة الطلاب، ولأساتذة المقررات إذا أظهرته هنا.</div></div>
+      <div class="row">${showAct ? '<span class="badge b-approved">ظاهر</span>' : '<span class="badge b-locked">مخفي</span>'}<button class="btn ghost" id="act-toggle">${showAct ? 'إخفاء' : 'إظهار'}</button></div></div></div>
+    <h2>متابعة أساتذة المقرر</h2>
+    <p class="small muted">للمشرف وحده. أيام النشاط في آخر 14 يوماً، ومتوسط مدة التقييم من التسليم إلى القرار في آخر 60 يوماً.</p>
+    <div class="card" style="padding:0;overflow:auto"><table><tr><th>الاسم</th><th>آخر ظهور</th><th>أيام النشاط</th><th>تسليمات بانتظار التقييم</th><th>متوسط مدة التقييم</th><th>استفسارات بلا رد</th></tr>
+      ${staff.map(perfRow).join('')}</table></div>
     <h2>أساتذة المقرر</h2>
     <div class="card" style="padding:0"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>
       ${staff.map(s => `<tr><td>${esc(s.full_name)}</td><td dir="ltr">${esc(s.email)}</td><td>${USER_ROLE_LABEL[s.role]}</td></tr>`).join('')}
@@ -1361,6 +1398,7 @@ async function adminPage() {
       ${secs.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.profiles?.full_name || s.profiles?.email || '')}</td><td class="small">${dual(s.starts_on)} — ${dual(s.ends_on)}</td>
         <td><select data-co="${s.id}"><option value="">—</option>${staff.filter(x => x.id !== s.instructor_id).map(x => `<option value="${x.id}" ${x.id === s.co_instructor_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></td>
         <td><a href="#/section/${s.id}">فتح</a></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا شعب.</td></tr>'}</table></div>`;
+  document.getElementById('act-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_student_activity', value: !showAct, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('claude-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_claude_review', value: !showClaude, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('join-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_join_other', value: !showJoin, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
   document.getElementById('staff-toggle').onclick = async () => { try { await q(sb.from('app_settings').upsert({ key: 'show_staff_login', value: !showStaff, updated_at: new Date().toISOString() })); adminPage(); } catch (e) { fail(e); } };
